@@ -22,6 +22,19 @@ var formatDateString = window.formatDateString || formatDateTime;
       .replace(/'/g, '&#39;');
   }
 
+  function sanitizeHttpUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return '';
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed.length > 2048) return '';
+    try {
+      const parsed = new URL(trimmed, window.location.origin);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.toString();
+      }
+    } catch (_) {}
+    return '';
+  }
+
   function toMillis(val) {
     if (!val) return 0;
     if (typeof val === 'number') return val < 1e11 ? val * 1000 : val;
@@ -272,7 +285,7 @@ var formatDateString = window.formatDateString || formatDateTime;
   // --- ACTIVE VIEW PERSISTENCE ---
   function getInitialView() {
     const hash = (window.location.hash || '').replace('#', '').trim();
-    const validViews = ['dashboard', 'payments', 'orders', 'inventory', 'products', 'categories', 'coupons', 'customers', 'enquiries', 'settings', 'logs'];
+    const validViews = ['dashboard', 'payments', 'orders', 'inventory', 'products', 'categories', 'coupons', 'customers', 'enquiries', 'reviews', 'returns', 'settings', 'logs'];
     if (validViews.includes(hash)) return hash;
     const saved = localStorage.getItem('lane4_admin_active_view');
     if (validViews.includes(saved)) return saved;
@@ -419,12 +432,6 @@ var formatDateString = window.formatDateString || formatDateTime;
   };
 
   function hasAdminPermission(perm) {
-    if (!activeAdmin) {
-      try {
-        const stored = localStorage.getItem('lane4_admin_user');
-        if (stored) activeAdmin = JSON.parse(stored);
-      } catch (_) {}
-    }
     if (!activeAdmin) return false;
     if (activeAdmin.role === 'super_admin') return true;
     if (perm === 'super_admin') return activeAdmin.role === 'super_admin';
@@ -520,27 +527,7 @@ var formatDateString = window.formatDateString || formatDateTime;
       }
     } catch (_) {}
 
-    // Token exists and is locally fresh: render console smoothly without any login screen glitch
-    document.documentElement.classList.remove('admin-unauthed');
-    document.documentElement.classList.add('admin-authed');
-    if (loginScreen) loginScreen.style.display = 'none';
-    if (alertEl) {
-      alertEl.style.display = 'none';
-      alertEl.textContent = '';
-    }
-
-    try {
-      const cachedAdmin = localStorage.getItem('lane4_admin_user');
-      if (cachedAdmin) {
-        activeAdmin = JSON.parse(cachedAdmin);
-        updateAdminUserDisplay(activeAdmin);
-      }
-    } catch (e) {}
-
-    initAdminPanel();
-    startInactivityWatchers();
-
-    // Verify session asynchronously in background with backend
+    // Verify session strictly with backend before unlocking Admin UI
     try {
       const res = await window.lane4ApiRequest('/auth/admin/verify', {
         headers: { Authorization: `Bearer ${adminToken}` }
@@ -550,15 +537,24 @@ var formatDateString = window.formatDateString || formatDateTime;
         activeAdmin = res.data.admin;
         localStorage.setItem('lane4_admin_user', JSON.stringify(res.data.admin));
         localStorage.setItem('lane4_admin_last_activity', Date.now().toString());
+        document.documentElement.classList.remove('admin-unauthed');
+        document.documentElement.classList.add('admin-authed');
+        if (loginScreen) loginScreen.style.display = 'none';
+        if (alertEl) {
+          alertEl.style.display = 'none';
+          alertEl.textContent = '';
+        }
         updateAdminUserDisplay(activeAdmin);
+        initAdminPanel();
+        startInactivityWatchers();
       } else {
-        throw new Error('Administrator session verification failed.');
+        const err = new Error('Administrator session verification failed.');
+        err.status = 401;
+        throw err;
       }
     } catch (err) {
       console.warn('Session verification rejected by server:', err);
-      if (err.status === 401 || err.status === 403) {
-        lockAdminSession('Administrator session expired or invalid. Please sign in with your credentials.');
-      }
+      lockAdminSession('Administrator session could not be verified. Please sign in with your credentials.');
     }
   }
 
@@ -1245,7 +1241,7 @@ var formatDateString = window.formatDateString || formatDateTime;
             <div style="font-weight:700;color:#000000;font-size:13px;margin-bottom:2px;">${escapeHtml(inv.buyer.name || 'Customer')}</div>
             <div style="color:#334155;">${escapeHtml(buyerAddr1)}</div>
             <div style="color:#334155;">${escapeHtml(buyerCityStatePin)}</div>
-            <div style="color:#475569;margin-top:4px;font-size:11.5px;">Phone: ${escapeHtml(inv.buyer.phone || '&mdash;')} &bull; Email: ${escapeHtml(inv.buyer.email || '&mdash;')}</div>
+            <div style="color:#475569;margin-top:4px;font-size:11.5px;">Phone: ${escapeHtml(inv.buyer.phone || '—')} &bull; Email: ${escapeHtml(inv.buyer.email || '—')}</div>
           </div>
           <div style="padding:12px 14px;display:flex;flex-direction:column;justify-content:space-between;">
             <div>
@@ -1973,16 +1969,25 @@ var formatDateString = window.formatDateString || formatDateTime;
 
   // --- PAYMENTS VERIFICATION ---
   function resolveProofUrl(url) {
-    if (!url) return '';
-    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
-      return url;
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return sanitizeHttpUrl(trimmed);
     }
-    const clean = url.replace(/^\/+/, '');
+    if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,/i.test(trimmed)) {
+      return trimmed;
+    }
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(trimmed)) {
+      return '';
+    }
+    const clean = trimmed.replace(/^\/+/, '');
     const apiBase = (window.LANE4_CONFIG && window.LANE4_CONFIG.API_BASE_URL) || '/api';
-    const backendOrigin = apiBase.startsWith('http') 
-      ? apiBase.replace(/\/api\/?$/, '') 
+    const backendOrigin = apiBase.startsWith('http')
+      ? apiBase.replace(/\/api\/?$/, '')
       : (window.location.port === '5000' ? '' : 'http://localhost:5000');
-    return backendOrigin ? `${backendOrigin}/${clean}` : `/${clean}`;
+    const resolved = backendOrigin ? `${backendOrigin}/${clean}` : `/${clean}`;
+    return resolved.replace(/["'<>]/g, '');
   }
 
   window.currentPayments = [];
@@ -2984,13 +2989,22 @@ var formatDateString = window.formatDateString || formatDateTime;
         }
         if (errEl) errEl.style.display = 'none';
 
+        let safeTrackingUrl = '';
+        if (trackingUrl) {
+          safeTrackingUrl = sanitizeHttpUrl(trackingUrl);
+          if (!safeTrackingUrl) {
+            showToast('Tracking URL must be a valid http:// or https:// web address.', 'error');
+            return;
+          }
+        }
+
         submitBtn.disabled = true;
         submitBtn.textContent = 'Dispatching...';
 
         try {
           await window.lane4ApiRequest(`/admin/orders/${targetId}/tracking`, {
             method: 'POST',
-            body: JSON.stringify({ courierName: courier || 'DTDC', trackingNumber: tracking, trackingUrl })
+            body: JSON.stringify({ courierName: courier || 'DTDC', trackingNumber: tracking, trackingUrl: safeTrackingUrl })
           });
           hideModal();
           showToast(`Order #${orderNum} dispatched! Tracking email sent to ${customerEmail}.`);
@@ -3276,15 +3290,15 @@ var formatDateString = window.formatDateString || formatDateTime;
                           </td>
                           <td>
                             <div style="display:flex;gap:6px;">
-                              <a href="/product/detail.html?slug=${encodeURIComponent(p.slug || '')}${p.isPublished ? '' : '&preview=1'}" target="_blank" class="btn btn-outline" style="padding:5px 9px;font-size:11px;text-decoration:none;display:inline-flex;align-items:center;gap:4px;" title="${p.isPublished ? 'Preview storefront page' : 'Preview draft product (Admin only)'}">
+                              <a href="/product/detail.html?slug=${encodeURIComponent(p.slug || '')}${p.isPublished ? '' : '&preview=1'}" target="_blank" rel="noopener noreferrer" class="btn btn-outline" style="padding:5px 9px;font-size:11px;text-decoration:none;display:inline-flex;align-items:center;gap:4px;" title="${p.isPublished ? 'Preview storefront page' : 'Preview draft product (Admin only)'}">
                                 <span>View</span>
                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
                               </a>
-                              <button class="btn btn-outline btn-edit-prod" onclick="openEditProductModal('${p.id}')" style="padding:5px 9px;font-size:11px;display:inline-flex;align-items:center;gap:4px;border-color:#cbd5e1;color:#111111;cursor:pointer;" title="Edit product and prices">
+                              <button class="btn btn-outline btn-edit-prod" onclick="openEditProductModal('${escapeHtml(p.id)}')" style="padding:5px 9px;font-size:11px;display:inline-flex;align-items:center;gap:4px;border-color:#cbd5e1;color:#111111;cursor:pointer;" title="Edit product and prices">
                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
                                 <span>Edit</span>
                               </button>
-                              <button class="btn btn-danger btn-del-prod" data-id="${p.id}" data-name="${p.name.replace(/"/g, '&quot;')}" style="padding:5px 9px;font-size:11px;display:inline-flex;align-items:center;gap:4px;" title="Archive product">
+                              <button class="btn btn-danger btn-del-prod" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}" style="padding:5px 9px;font-size:11px;display:inline-flex;align-items:center;gap:4px;" title="Archive product">
                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
                                 <span>Delete</span>
                               </button>
@@ -4408,17 +4422,17 @@ var formatDateString = window.formatDateString || formatDateTime;
                     cats.map((c, idx) => `
                       <tr>
                         <td><strong>#${c.displayOrder !== undefined && c.displayOrder !== null ? c.displayOrder : (idx + 1)}</strong></td>
-                        <td><strong style="color:#111111;">${c.name}</strong></td>
-                        <td><code>${c.slug}</code></td>
-                        <td style="color:#64748b;font-size:13px;max-width:300px;">${c.description || '—'}</td>
+                        <td><strong style="color:#111111;">${escapeHtml(c.name)}</strong></td>
+                        <td><code>${escapeHtml(c.slug)}</code></td>
+                        <td style="color:#64748b;font-size:13px;max-width:300px;">${escapeHtml(c.description || '—')}</td>
                         <td><span class="badge ${c.isPublished ? 'badge-active' : 'badge-pending'}">${c.isPublished ? 'Published' : 'Draft'}</span></td>
                         <td>
                           <div style="display:flex;gap:6px;">
-                            <a href="/shop.html?category=${encodeURIComponent(c.slug || '')}" target="_blank" class="btn btn-outline" style="padding:5px 9px;font-size:11px;text-decoration:none;display:inline-flex;align-items:center;gap:4px;" title="View category in shop">
+                            <a href="/shop.html?category=${encodeURIComponent(c.slug || '')}" target="_blank" rel="noopener noreferrer" class="btn btn-outline" style="padding:5px 9px;font-size:11px;text-decoration:none;display:inline-flex;align-items:center;gap:4px;" title="View category in shop">
                               <span>View</span>
                               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
                             </a>
-                            <button class="btn btn-danger btn-del-cat" data-id="${c.id}" data-name="${c.name.replace(/"/g, '&quot;')}" style="padding:5px 9px;font-size:11px;display:inline-flex;align-items:center;gap:4px;">
+                            <button class="btn btn-danger btn-del-cat" data-id="${escapeHtml(c.id)}" data-name="${escapeHtml(c.name)}" style="padding:5px 9px;font-size:11px;display:inline-flex;align-items:center;gap:4px;">
                               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
                               <span>Delete</span>
                             </button>
@@ -5119,18 +5133,21 @@ var formatDateString = window.formatDateString || formatDateTime;
                           <td><strong>${escapeHtml(ret.returnId || 'RET-001')}</strong></td>
                           <td><code>#${escapeHtml(ret.orderNumber || ret.orderId)}</code></td>
                           <td>${escapeHtml(ret.customerEmail || '—')}</td>
-                          <td style="max-width:280px;font-size:12.5px;color:#334155;word-break:break-word;">${escapeHtml(ret.reason || '—')}</td>
+                          <td style="max-width:280px;font-size:12.5px;color:#334155;word-break:break-word;">
+                            <div>${escapeHtml(ret.reason || '—')}</div>
+                            ${ret.comments ? `<div style="margin-top:4px;font-size:11.5px;color:#64748b;background:#f8fafc;border-left:2px solid #cbd5e1;padding:3px 7px;">${escapeHtml(ret.comments)}</div>` : ''}
+                          </td>
                           <td><code style="background:#f1f5f9;padding:3px 6px;border-radius:0px;font-weight:600;">${escapeHtml(ret.customerUpiId || '—')}</code></td>
                           <td style="font-size:12px;color:#64748b;white-space:nowrap;">${formatDateTime(ret.createdAt, true)}</td>
                           <td><span class="badge ${ret.status === 'approved' ? 'badge-active' : (ret.status === 'refunded' ? 'badge-delivered' : (ret.status === 'rejected' ? 'badge-cancelled' : 'badge-pending'))}">${escapeHtml(ret.status || 'requested')}</span></td>
                           <td>
                             <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                               ${['requested', 'authorized', 'received'].includes(ret.status) ? `
-                                <button type="button" class="btn btn-success" style="padding:4px 8px;font-size:11px;" onclick="updateReturnStatus('${returnDocId}', 'approved')">Approve</button>
-                                <button type="button" class="btn btn-outline" style="padding:4px 8px;font-size:11px;color:#dc2626;" onclick="updateReturnStatus('${returnDocId}', 'rejected')">Reject</button>
+                                <button type="button" class="btn btn-success" style="padding:4px 8px;font-size:11px;" onclick="updateReturnStatus('${escapeHtml(returnDocId)}', 'approved')">Approve</button>
+                                <button type="button" class="btn btn-outline" style="padding:4px 8px;font-size:11px;color:#dc2626;" onclick="updateReturnStatus('${escapeHtml(returnDocId)}', 'rejected')">Reject</button>
                               ` : ''}
                               ${['approved', 'accepted'].includes(ret.status) ? `
-                                <button type="button" class="btn btn-primary" style="background:#dc2626;color:#fff;padding:5px 10px;font-size:11px;font-weight:700;border:none;border-radius:0px;cursor:pointer;" onclick="updateReturnStatus('${returnDocId}', 'refunded')">Issue Refund</button>
+                                <button type="button" class="btn btn-primary" style="background:#dc2626;color:#fff;padding:5px 10px;font-size:11px;font-weight:700;border:none;border-radius:0px;cursor:pointer;" onclick="updateReturnStatus('${escapeHtml(returnDocId)}', 'refunded')">Issue Refund</button>
                               ` : ''}
                               ${ret.status === 'refunded' ? '<span style="font-size:11.5px;color:#16a34a;font-weight:700;display:inline-flex;align-items:center;gap:3px;">&#10003; Refund Issued</span>' : ''}
                               ${ret.status === 'rejected' ? '<span style="font-size:11.5px;color:#dc2626;font-weight:600;">Rejected</span>' : ''}

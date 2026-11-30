@@ -8,6 +8,7 @@ const { sendMail, wrapBrandedTemplate } = require('../config/email');
 const { staffNotificationService } = require('./staffNotificationService');
 const { logger } = require('../utils/logger');
 const { generateOrderAccessToken } = require('../utils/orderSecurity');
+const { escapeHtml, sanitizeHttpUrl } = require('../utils/htmlSafe');
 
 function toMillis(d) {
   if (!d) return 0;
@@ -103,9 +104,12 @@ class OrderService {
     }
   }
 
-  async calculateQuote({ items, couponCode = null, guestId = null, customerId = null }) {
+  async calculateQuote({ items, couponCode = null, guestId = null, customerId = null, customerEmail = null }) {
     if (!items || !Array.isArray(items) || items.length === 0) {
-      throw new Error('No items provided for calculation.');
+      const err = new Error('No items provided for calculation.');
+      err.statusCode = 400;
+      err.code = 'EMPTY_QUOTE_ITEMS';
+      throw err;
     }
 
     let subtotalPaise = 0;
@@ -114,7 +118,10 @@ class OrderService {
     for (const item of items) {
       const product = await productService.getProductById(item.productId);
       if (!product) {
-        throw new Error(`Product "${item.productId}" no longer exists.`);
+        const err = new Error(`Product "${item.productId}" is unavailable or no longer exists.`);
+        err.statusCode = 400;
+        err.code = 'PRODUCT_UNAVAILABLE';
+        throw err;
       }
 
       let variant = (product.variants || []).find(v => v.variantId === item.variantId || v.sku === item.variantId);
@@ -123,16 +130,26 @@ class OrderService {
       }
 
       const unitPricePaise = getEffectiveUnitPricePaise(product, variant);
-      const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
+      const parsedQty = parseInt(item.quantity, 10);
+      if (!Number.isInteger(parsedQty) || parsedQty < 1) {
+        const err = new Error(`Invalid quantity for product "${product.name || item.productId}".`);
+        err.statusCode = 400;
+        err.code = 'INVALID_QUANTITY';
+        throw err;
+      }
+      const qty = parsedQty;
       const lineTotalPaise = unitPricePaise * qty;
 
       subtotalPaise += lineTotalPaise;
       validatedItems.push({
         productId: product.id,
         variantId: variant ? variant.variantId : 'default',
-        sku: variant ? variant.sku : product.sku,
+        sku: (variant && variant.sku) || product.sku,
         name: product.name,
         slug: product.slug,
+        categorySlug: product.categorySlug || product.category || null,
+        hsnCode: product.hsnCode || null,
+        gstRate: typeof product.gstRate === 'number' ? product.gstRate : null,
         size: variant ? variant.size : null,
         color: variant ? variant.color : null,
         quantity: qty,
@@ -153,7 +170,8 @@ class OrderService {
         couponDetails = await couponService.validateCoupon({
           code: couponCode,
           subtotalPaise,
-          customerId
+          customerId,
+          customerEmail
         });
         couponDiscountPaise = couponDetails.discountPaise;
       } catch (err) {
@@ -245,6 +263,7 @@ class OrderService {
       items: data.items,
       couponCode: data.couponCode,
       customerId,
+      customerEmail: customerEmail.toLowerCase().trim(),
       guestId: data.guestId
     });
 
@@ -259,43 +278,68 @@ class OrderService {
       discountFormatted: quote.pricing.couponDiscountFormatted
     } : null;
 
+    // Aggregate quantities per SKU before transactional inventory reads/updates
+    const skuAggregates = new Map();
+    for (const item of quote.items) {
+      if (!item.sku) {
+        const err = new Error(`Inventory SKU is missing for "${item.name || item.productId}".`);
+        err.statusCode = 400;
+        throw err;
+      }
+      const existingAgg = skuAggregates.get(item.sku);
+      if (existingAgg) {
+        existingAgg.quantity += item.quantity;
+      } else {
+        skuAggregates.set(item.sku, {
+          sku: item.sku,
+          name: item.name || item.title || 'Product',
+          quantity: item.quantity
+        });
+      }
+    }
+
     // Transaction to reserve inventory and persist immutable order snapshot
     // CRITICAL: Firestore transactions strictly require ALL reads before ANY writes
     const reservedInventoryItems = [];
     await db.runTransaction(async (transaction) => {
-      // 1. Read and validate all inventory records first
+      // 1. Read and validate all inventory records first (aggregated by SKU)
       const inventoryUpdates = [];
-      for (const item of quote.items) {
-        const invRef = db.collection('inventory').doc(item.sku);
+      for (const agg of skuAggregates.values()) {
+        const invRef = db.collection('inventory').doc(agg.sku);
         const invDoc = await transaction.get(invRef);
 
-        if (invDoc.exists) {
-          const invData = invDoc.data();
-          const currentAvailable = invData.availableQuantity || 0;
-          if (currentAvailable < item.quantity) {
-            throw new Error(`Insufficient stock for "${item.name} (${item.sku})". Only ${currentAvailable} left.`);
-          }
-
-          const newAvailable = currentAvailable - item.quantity;
-          const newReserved = (invData.reservedQuantity || 0) + item.quantity;
-
-          reservedInventoryItems.push({
-            sku: item.sku,
-            name: item.name || item.title || 'Product',
-            remainingAvailable: newAvailable,
-            reservedQuantity: newReserved
-          });
-
-          inventoryUpdates.push({
-            ref: invRef,
-            update: {
-              availableQuantity: newAvailable,
-              reservedQuantity: newReserved,
-              isOutOfStock: newAvailable <= 0,
-              updatedAt: now
-            }
-          });
+        if (!invDoc.exists) {
+          const err = new Error(`Inventory record unavailable for "${agg.name} (${agg.sku})".`);
+          err.statusCode = 409;
+          err.code = 'INVENTORY_UNAVAILABLE';
+          throw err;
         }
+
+        const invData = invDoc.data();
+        const currentAvailable = invData.availableQuantity || 0;
+        if (currentAvailable < agg.quantity) {
+          throw new Error(`Insufficient stock for "${agg.name} (${agg.sku})". Only ${currentAvailable} left.`);
+        }
+
+        const newAvailable = currentAvailable - agg.quantity;
+        const newReserved = (invData.reservedQuantity || 0) + agg.quantity;
+
+        reservedInventoryItems.push({
+          sku: agg.sku,
+          name: agg.name,
+          remainingAvailable: newAvailable,
+          reservedQuantity: newReserved
+        });
+
+        inventoryUpdates.push({
+          ref: invRef,
+          update: {
+            availableQuantity: newAvailable,
+            reservedQuantity: newReserved,
+            isOutOfStock: newAvailable <= 0,
+            updatedAt: now
+          }
+        });
       }
 
       // 2. Execute all inventory writes after reads are complete
@@ -339,14 +383,20 @@ class OrderService {
 
     // Record coupon redemption if applicable
     if (quote.pricing.couponCode) {
-      await couponService.recordCouponRedemption(quote.pricing.couponCode, customerId);
+      await couponService.recordCouponRedemption(
+        quote.pricing.couponCode,
+        customerId,
+        customerEmail.toLowerCase().trim()
+      );
     }
 
-    // Clear cart
-    try {
-      await cartService.clearCart(customerId, data.guestId);
-    } catch (e) {
-      // Non-blocking
+    // Clear cart immediately unless frontend defers clearing until payment proof succeeds
+    if (data.deferCartClear !== true) {
+      try {
+        await cartService.clearCart(customerId, data.guestId);
+      } catch (e) {
+        // Non-blocking
+      }
     }
 
     // Send order confirmation email with payment instructions
@@ -355,17 +405,17 @@ class OrderService {
       subject: `Order #${orderNumber} Placed — Next: Complete UPI Payment`,
       templateName: 'order_created',
       html: wrapBrandedTemplate(
-        `Order #${orderNumber} Placed!`,
+        `Order #${escapeHtml(orderNumber)} Placed!`,
         `
-          <p>Hi ${data.shippingAddress.addressee || 'Swimmer'},</p>
+          <p>Hi ${escapeHtml(data.shippingAddress.addressee || 'Swimmer')},</p>
           <p>Thank you for choosing The Lane4 Performance Store! We have received your order.</p>
-          <p><strong>Order Number:</strong> #${orderNumber}</p>
-          <p><strong>Final Payable Amount:</strong> ${quote.pricing.finalPayableFormatted}</p>
+          <p><strong>Order Number:</strong> #${escapeHtml(orderNumber)}</p>
+          <p><strong>Final Payable Amount:</strong> ${escapeHtml(quote.pricing.finalPayableFormatted)}</p>
           <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0;" />
           <h3 style="font-size: 16px; margin-bottom: 8px;">To Complete Your Order:</h3>
           <ol style="padding-left: 20px; line-height: 1.8;">
             <li>Scan our store UPI QR code on the checkout screen or pay to UPI ID: <strong>lane4swim@upi</strong></li>
-            <li>Transfer the exact amount: <strong>${quote.pricing.finalPayableFormatted}</strong></li>
+            <li>Transfer the exact amount: <strong>${escapeHtml(quote.pricing.finalPayableFormatted)}</strong></li>
             <li>Upload your payment screenshot and enter your 12-digit UTR reference.</li>
           </ol>
           <p>Once submitted, our team in Nagpur will verify the credit and confirm dispatch.</p>
@@ -452,7 +502,7 @@ class OrderService {
       const userEmail = (user.email || '').toLowerCase().trim();
       const ordEmail = (order.customerEmail || '').toLowerCase().trim();
       const matchUid = order.customerId && order.customerId === user.uid;
-      const matchEmail = userEmail && ordEmail && userEmail === ordEmail;
+      const matchEmail = user.emailVerified === true && userEmail && ordEmail && userEmail === ordEmail;
       if (!matchUid && !matchEmail) {
         const err = new Error('UNAUTHORIZED: Access to requested order is denied.');
         err.statusCode = 403;
@@ -464,7 +514,7 @@ class OrderService {
     return order;
   }
 
-  async getMyOrders(customerId, customerEmail = null) {
+  async getMyOrders(customerId, customerEmail = null, emailVerified = false) {
     const db = getDb();
     if (!db || (!customerId && !customerEmail)) return [];
 
@@ -490,8 +540,8 @@ class OrderService {
       });
     }
 
-    // 2. Also fetch and auto-link any guest orders placed before signup with this email
-    if (cleanEmail) {
+    // 2. Auto-link prior guest orders only when the customer email has been verified
+    if (cleanEmail && emailVerified === true) {
       const snap = await db.collection('orders')
         .where('customerEmail', '==', cleanEmail)
         .get();
@@ -502,12 +552,14 @@ class OrderService {
           if (customerId && !data.customerId) {
             d.ref.update({ customerId, updatedAt: new Date() }).catch(() => {});
           }
-          orderMap.set(key, {
-            ...data,
-            id: d.id,
-            orderId: data.orderId || d.id,
-            customerId: customerId || data.customerId
-          });
+          if (!data.customerId || data.customerId === customerId) {
+            orderMap.set(key, {
+              ...data,
+              id: d.id,
+              orderId: data.orderId || d.id,
+              customerId: customerId || data.customerId
+            });
+          }
         }
       });
     }
@@ -735,7 +787,7 @@ class OrderService {
       const couponCode = (orderData.coupon && orderData.coupon.code) || (orderData.pricing && orderData.pricing.couponCode);
       if (couponCode) {
         try {
-          await couponService.revertCouponRedemption(couponCode);
+          await couponService.revertCouponRedemption(couponCode, orderData.customerId, orderData.customerEmail);
         } catch (_) {}
       }
 
@@ -897,13 +949,13 @@ class OrderService {
         subject: `Order #${orderData.orderNumber || orderId} Update: ${newStatus.replace(/_/g, ' ').toUpperCase()}`,
         templateName: 'order_status_update',
         html: wrapBrandedTemplate(
-          `Order Status: ${newStatus.replace(/_/g, ' ').toUpperCase()}`,
+          `Order Status: ${escapeHtml(newStatus.replace(/_/g, ' ').toUpperCase())}`,
           `
-            <p>Hi ${orderData.shippingAddress ? orderData.shippingAddress.addressee : 'Swimmer'},</p>
-            <p>Your order <strong>#${orderData.orderNumber || orderId}</strong> has been updated to: <strong>${newStatus.replace(/_/g, ' ').toUpperCase()}</strong>.</p>
+            <p>Hi ${escapeHtml(orderData.shippingAddress ? orderData.shippingAddress.addressee : 'Swimmer')},</p>
+            <p>Your order <strong>#${escapeHtml(orderData.orderNumber || orderId)}</strong> has been updated to: <strong>${escapeHtml(newStatus.replace(/_/g, ' ').toUpperCase())}</strong>.</p>
             ${orderData.fulfillment && orderData.fulfillment.trackingNumber ? `
-              <p><strong>Courier:</strong> ${orderData.fulfillment.courierName || 'Standard Speed Post'}</p>
-              <p><strong>Tracking Number:</strong> ${orderData.fulfillment.trackingNumber}</p>
+              <p><strong>Courier:</strong> ${escapeHtml(orderData.fulfillment.courierName || 'Standard Speed Post')}</p>
+              <p><strong>Tracking Number:</strong> ${escapeHtml(orderData.fulfillment.trackingNumber)}</p>
             ` : ''}
           `
         )
@@ -949,11 +1001,21 @@ class OrderService {
     }
 
     const now = new Date();
+    const rawTrackingUrl = typeof trackingUrl === 'string' ? trackingUrl.trim() : '';
+    let safeTrackingUrl = null;
+    if (rawTrackingUrl) {
+      safeTrackingUrl = sanitizeHttpUrl(rawTrackingUrl);
+      if (!safeTrackingUrl) {
+        const err = new Error('Tracking URL must be a valid http:// or https:// web address.');
+        err.statusCode = 400;
+        throw err;
+      }
+    }
 
     const fulfillment = {
       courierName: courierName || 'DTDC / India Post',
       trackingNumber: cleanTracking,
-      trackingUrl: trackingUrl ? trackingUrl.trim() : null,
+      trackingUrl: safeTrackingUrl,
       shippedAt: now
     };
 
@@ -984,11 +1046,11 @@ class OrderService {
       html: wrapBrandedTemplate(
         'Your Order Is On Its Way!',
         `
-          <p>Hi ${orderData.shippingAddress ? orderData.shippingAddress.addressee : 'Swimmer'},</p>
+          <p>Hi ${escapeHtml(orderData.shippingAddress ? orderData.shippingAddress.addressee : 'Swimmer')},</p>
           <p>Your items have left our Nagpur specialty store and are in transit!</p>
-          <p><strong>Courier Partner:</strong> ${fulfillment.courierName}</p>
-          <p><strong>Tracking / AWB Number:</strong> ${fulfillment.trackingNumber}</p>
-          ${fulfillment.trackingUrl ? `<p><a href="${fulfillment.trackingUrl}" target="_blank" class="btn">Track Shipment</a></p>` : ''}
+          <p><strong>Courier Partner:</strong> ${escapeHtml(fulfillment.courierName)}</p>
+          <p><strong>Tracking / AWB Number:</strong> ${escapeHtml(fulfillment.trackingNumber)}</p>
+          ${fulfillment.trackingUrl ? `<p><a href="${escapeHtml(fulfillment.trackingUrl)}" target="_blank" rel="noopener noreferrer" class="btn">Track Shipment</a></p>` : ''}
         `
       )
     });
@@ -1206,7 +1268,7 @@ class OrderService {
     if (couponCode) {
       try {
         const couponService = require('./couponService');
-        await couponService.revertCouponRedemption(couponCode);
+        await couponService.revertCouponRedemption(couponCode, orderData.customerId, orderData.customerEmail);
       } catch (_) {}
     }
 

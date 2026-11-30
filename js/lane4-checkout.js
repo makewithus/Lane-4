@@ -5,6 +5,31 @@
  */
 
 (function () {
+  function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  function sanitizeAssetSrc(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return '';
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.toString();
+      } catch (_) {}
+      return '';
+    }
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(trimmed)) return '';
+    return trimmed.replace(/["'<>]/g, '');
+  }
+
   const INDIAN_STATES_AND_CITIES = {
     "Maharashtra": ["Nagpur", "Mumbai", "Pune", "Thane", "Nashik", "Navi Mumbai", "Aurangabad (Chhatrapati Sambhajinagar)", "Solapur", "Kolhapur", "Amravati", "Nanded", "Jalgaon", "Akola", "Other"],
     "Delhi": ["New Delhi", "Central Delhi", "South Delhi", "North Delhi", "East Delhi", "West Delhi", "Dwarka", "Rohini", "Other"],
@@ -241,7 +266,7 @@
         <label class="w-commerce-commercecheckoutlabel" style="font-size:11px;font-weight: 500;text-transform:uppercase;letter-spacing:0.8px;color:#333333;margin-bottom:6px;display:block;">
           Mobile Phone Number (for shipment updates) *
         </label>
-        <input type="tel" id="lane4-checkout-phone" class="w-input lane4-phone-input lane4-checkout-input" placeholder="10-digit mobile number" value="${normalizeIndianPhoneInput(user.phoneNumber || '')}" />
+        <input type="tel" id="lane4-checkout-phone" class="w-input lane4-phone-input lane4-checkout-input" placeholder="10-digit mobile number" value="${escapeHtml(normalizeIndianPhoneInput(user.phoneNumber || ''))}" />
       `;
       const nameInput = document.querySelector('input.w-commerce-commercecheckoutshippingfullname, input[name="name"]');
       if (nameInput && nameInput.parentElement) {
@@ -268,7 +293,7 @@
           </div>
           <select id="lane4-saved-addr-select" class="lane4-checkout-select" style="margin-top:6px;">
             <option value="">Choose a Saved Delivery Address (or fill below)</option>
-            ${addresses.map((a, i) => `<option value="${i}">${a.addressee} — ${a.addressLine1}, ${a.city} (${a.postalCode})</option>`).join('')}
+            ${addresses.map((a, i) => `<option value="${i}">${escapeHtml(a.addressee)} — ${escapeHtml(a.addressLine1)}, ${escapeHtml(a.city)} (${escapeHtml(a.postalCode)})</option>`).join('')}
           </select>
         `;
 
@@ -338,6 +363,31 @@
       return;
     }
     const cart = cartRes.data || { items: [] };
+    if (!Array.isArray(cart.items) || cart.items.length === 0) {
+      checkoutQuote = {
+        items: [],
+        pricing: {
+          subtotalPaise: 0,
+          subtotalFormatted: '₹ 0.00',
+          couponCode: null,
+          couponDiscountPaise: 0,
+          couponDiscountFormatted: '₹ 0.00',
+          shippingChargesPaise: 0,
+          shippingPaise: 0,
+          shippingFormatted: 'FREE',
+          isFreeShipping: false,
+          taxChargesPaise: 0,
+          taxFormatted: '₹ 0.00',
+          finalPayablePaise: 0,
+          finalPayableFormatted: '₹ 0.00',
+          currency: 'INR'
+        },
+        coupon: null
+      };
+      renderOrderItems();
+      renderOrderSummary();
+      return;
+    }
 
     try {
       const quoteRes = await window.lane4ApiRequest('/checkout/quote', {
@@ -370,23 +420,23 @@
     }
 
     container.innerHTML = checkoutQuote.items.map(it => {
-      const imgUrl = window.LANE4.resolveAssetUrl ? window.LANE4.resolveAssetUrl(it.imageUrl) : it.imageUrl;
+      const imgUrl = sanitizeAssetSrc(window.LANE4.resolveAssetUrl ? window.LANE4.resolveAssetUrl(it.imageUrl) : it.imageUrl);
       const variantText = [it.size ? `Size: ${it.size}` : '', it.color ? `Color: ${it.color}` : ''].filter(Boolean).join(' · ');
 
       return `
         <div style="display:flex;align-items:center;padding:14px 0;border-bottom:1px solid #eeeeee;gap:14px;">
-          <img src="${imgUrl}" alt="${it.name}" style="width:58px;height:58px;object-fit:cover;border-radius:0px;background:#ffffff;border:1px solid #e5e5e5;flex-shrink:0;" />
+          <img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(it.name)}" style="width:58px;height:58px;object-fit:cover;border-radius:0px;background:#ffffff;border:1px solid #e5e5e5;flex-shrink:0;" />
           <div style="flex:1;min-width:0;">
-            <div style="font-weight:500;font-size:13.5px;color:#111111;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${it.name}</div>
-            ${variantText ? `<div style="font-size:12px;color:#737373;margin-top:2px;">${variantText}</div>` : ''}
+            <div style="font-weight:500;font-size:13.5px;color:#111111;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(it.name)}</div>
+            ${variantText ? `<div style="font-size:12px;color:#737373;margin-top:2px;">${escapeHtml(variantText)}</div>` : ''}
             <div style="font-size:12px;color:#555555;margin-top:4px;">
-              <span>Qty: <strong style="font-weight:500;color:#111111;">${it.quantity}</strong></span>
+              <span>Qty: <strong style="font-weight:500;color:#111111;">${escapeHtml(it.quantity)}</strong></span>
               <span style="color:#cccccc;margin:0 5px;">·</span>
-              <span>${it.unitPriceFormatted} each</span>
+              <span>${escapeHtml(it.unitPriceFormatted)} each</span>
             </div>
           </div>
           <div style="font-weight:500;font-size:14px;color:#111111;text-align:right;">
-            ${it.totalPriceFormatted}
+            ${escapeHtml(it.totalPriceFormatted)}
           </div>
         </div>
       `;
@@ -511,8 +561,8 @@
 
     const upiId = paymentSettings.upiId || 'lane4swim@upi';
     const upiName = paymentSettings.upiAccountName || 'THE LANE4 PERFORMANCE STORE';
-    const qrUrl = paymentSettings.qrCodeUrl || '6424266ea05809dff501d86e/lane4-share.png';
-    const instructions = (paymentSettings.paymentInstructions || '').replace(/\n/g, '<br/>');
+    const qrUrl = sanitizeAssetSrc(paymentSettings.qrCodeUrl) || '6424266ea05809dff501d86e/lane4-share.png';
+    const instructions = escapeHtml(paymentSettings.paymentInstructions || '').replace(/\n/g, '<br/>');
 
     qrWrapper.innerHTML = `
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:18px;padding-bottom:12px;border-bottom:1px solid #eeeeee;">
@@ -523,7 +573,7 @@
       <div style="background:#fafafa;border:1px solid #eeeeee;border-radius:0px;padding:16px;margin-bottom:20px;text-align:center;">
         <div style="font-size:10.5px;color:#737373;font-weight: 500;letter-spacing:1.2px;text-transform:uppercase;margin-bottom:4px;">Payable Order Amount</div>
         <div id="lane4-qr-amount-display" style="font-size:26px;font-weight:500;color:#000000;letter-spacing:0.3px;">
-          ${checkoutQuote ? checkoutQuote.pricing.finalPayableFormatted : 'Calculating...'}
+          ${checkoutQuote ? escapeHtml(checkoutQuote.pricing.finalPayableFormatted) : 'Calculating...'}
         </div>
       </div>
 
@@ -531,7 +581,7 @@
         <!-- QR Code Card with Tap to Enlarge -->
         <div id="lane4-checkout-qr-card" style="text-align:center;flex:0 0 170px;margin:0 auto;cursor:pointer;position:relative;background:#ffffff;border:1px solid #000000;border-radius:0px;padding:10px;transition:all 0.2s cubic-bezier(0.16, 1, 0.3, 1);" title="Click to enlarge QR code for easy scanning">
           <div style="position:relative;width:150px;height:150px;margin:0 auto;background:#ffffff;display:flex;align-items:center;justify-content:center;">
-            <img id="lane4-qr-img-display" src="${qrUrl}" alt="LANE4 Store UPI QR Code" style="width:150px;height:150px;object-fit:contain;border-radius:0px;display:block;" />
+            <img id="lane4-qr-img-display" src="${escapeHtml(qrUrl)}" alt="LANE4 Store UPI QR Code" style="width:150px;height:150px;object-fit:contain;border-radius:0px;display:block;" />
             <div style="position:absolute;bottom:4px;background:rgba(0,0,0,0.88);color:#ffffff;font-size:9px;font-weight:500;letter-spacing:0.8px;padding:3px 8px;border-radius:0px;display:flex;align-items:center;gap:4px;">
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
               <span>TAP TO ENLARGE</span>
@@ -546,10 +596,10 @@
           <div style="margin-bottom:14px;">
             <label style="display:block;font-size:11px;font-weight: 500;color:#555555;text-transform:uppercase;letter-spacing:0.8px;">Store UPI ID (VPA)</label>
             <div style="display:flex;align-items:center;gap:8px;margin-top:6px;">
-              <code style="background:#fafafa;border:1px solid #e5e5e5;padding:9px 12px;border-radius:0px;font-size:13.5px;font-weight:500;color:#111111;flex:1;">${upiId}</code>
+              <code style="background:#fafafa;border:1px solid #e5e5e5;padding:9px 12px;border-radius:0px;font-size:13.5px;font-weight:500;color:#111111;flex:1;">${escapeHtml(upiId)}</code>
               <button type="button" id="lane4-copy-upi-btn" style="background:#000000;color:#ffffff;border:1px solid #000000;padding:9px 16px;border-radius:0px;font-size:11px;font-weight:500;letter-spacing:0.8px;text-transform:uppercase;cursor:pointer;">COPY</button>
             </div>
-            <div style="font-size:12px;color:#666666;margin-top:5px;">Account Name: <strong style="color:#111111;font-weight:500;">${upiName}</strong></div>
+            <div style="font-size:12px;color:#666666;margin-top:5px;">Account Name: <strong style="color:#111111;font-weight:500;">${escapeHtml(upiName)}</strong></div>
           </div>
           <div style="font-size:12.5px;color:#444444;line-height:1.55;background:#fafafa;padding:12px 14px;border-radius:0px;border:1px solid #eeeeee;border-left:2px solid #000000;">
             ${instructions}
@@ -672,11 +722,11 @@
             ${currentAmount ? `
               <div style="background:#fafafa;border:1px solid #eeeeee;border-radius:0px;padding:8px 18px;display:inline-block;margin-bottom:16px;">
                 <span style="font-size:10.5px;font-weight: 500;color:#777777;letter-spacing:0.8px;text-transform:uppercase;margin-right:6px;">PAYABLE:</span>
-                <span style="font-size:18px;font-weight: 500;color:#111111;letter-spacing:0.2px;">${currentAmount}</span>
+                <span style="font-size:18px;font-weight: 500;color:#111111;letter-spacing:0.2px;">${escapeHtml(currentAmount)}</span>
               </div>
             ` : ''}
             <div style="background:#ffffff;border:1px solid #000000;border-radius:0px;padding:16px;display:inline-block;box-shadow:0 8px 24px -4px rgba(0,0,0,0.08);margin-bottom:16px;">
-              <img src="${currentQrSrc}" alt="Enlarged UPI QR Code" style="width:280px;height:280px;max-width:68vw;max-height:68vw;object-fit:contain;display:block;margin:0 auto;" />
+              <img src="${escapeHtml(sanitizeAssetSrc(currentQrSrc) || '6424266ea05809dff501d86e/lane4-share.png')}" alt="Enlarged UPI QR Code" style="width:280px;height:280px;max-width:68vw;max-height:68vw;object-fit:contain;display:block;margin:0 auto;" />
             </div>
             <div style="display:flex;align-items:center;justify-content:center;gap:8px;margin-bottom:16px;font-size:11px;font-weight:500;color:#777777;letter-spacing:0.6px;text-transform:uppercase;">
               <span>Google Pay</span> • <span>PhonePe</span> • <span>Paytm</span> • <span>BHIM</span> • <span>Cred</span>
@@ -684,7 +734,7 @@
             <div style="background:#fafafa;border:1px solid #eeeeee;border-radius:0px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;">
               <div style="min-width:0;">
                 <div style="font-size:9.5px;font-weight: 500;color:#888888;letter-spacing:0.7px;text-transform:uppercase;">Store UPI ID (VPA)</div>
-                <div style="font-size:13px;font-weight:500;color:#111111;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;">${upiId}</div>
+                <div style="font-size:13px;font-weight:500;color:#111111;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;">${escapeHtml(upiId)}</div>
               </div>
               <button type="button" id="lane4-modal-copy-btn" style="background:#000000;color:#ffffff;border:1px solid #000000;padding:6px 14px;border-radius:0px;font-size:11px;font-weight:500;letter-spacing:0.8px;text-transform:uppercase;cursor:pointer;white-space:nowrap;flex-shrink:0;">COPY</button>
             </div>
@@ -755,7 +805,7 @@
         errEl.style.cssText = 'color:#b91c1c;font-size:11.5px;font-weight:500;margin-top:5px;line-height:1.35;';
         parent.appendChild(errEl);
       }
-      errEl.innerHTML = `<span>${message}</span>`;
+      errEl.textContent = message || '';
     }
 
     inputEl.addEventListener('input', () => clearFieldError(inputEl), { once: true });
@@ -857,6 +907,9 @@
   function setupPlaceOrderButton() {
     const placeOrderBtn = document.getElementById('lane4-place-order-btn') || document.querySelector('.w-commerce-commercecheckoutplaceorderbutton, .submit-order');
     if (!placeOrderBtn) return;
+
+    let pendingCreatedOrder = null;
+    let pendingCartSignature = null;
 
     placeOrderBtn.addEventListener('click', async (e) => {
       e.preventDefault();
@@ -969,49 +1022,48 @@
         const guestId = window.LANE4.getGuestId();
         const cartRes = await window.lane4ApiRequest(`/cart?guestId=${encodeURIComponent(guestId)}`);
         const cart = cartRes.data || { items: [] };
+        const cartSignature = JSON.stringify((cart.items || []).map(i => `${i.productId}:${i.variantId}:${i.quantity}`)) + `|${activeCoupon || ''}`;
 
-        // 1. Create order on backend
-        const orderPayload = {
-          customerEmail: email,
-          customerPhone: phone,
-          shippingAddress: {
-            addressee: name,
-            phone: phone,
-            addressLine1: line1,
-            addressLine2: line2,
-            city,
-            state,
-            postalCode
-          },
-          items: cart.items,
-          couponCode: activeCoupon,
-          guestId
-        };
+        let createdOrder = (pendingCreatedOrder && pendingCartSignature === cartSignature) ? pendingCreatedOrder : null;
 
-        const orderRes = await window.lane4ApiRequest('/orders', {
-          method: 'POST',
-          body: JSON.stringify(orderPayload)
-        });
+        // 1. Create order on backend (defer clearing cart until payment proof upload succeeds)
+        if (!createdOrder) {
+          const orderPayload = {
+            customerEmail: email,
+            customerPhone: phone,
+            shippingAddress: {
+              addressee: name,
+              phone: phone,
+              addressLine1: line1,
+              addressLine2: line2,
+              city,
+              state,
+              postalCode
+            },
+            items: cart.items,
+            couponCode: activeCoupon,
+            guestId,
+            deferCartClear: true
+          };
 
-        const createdOrder = Object.assign({}, orderRes.data || {}, {
-          shippingAddress: (orderRes.data && orderRes.data.shippingAddress) || orderPayload.shippingAddress
-        });
+          const orderRes = await window.lane4ApiRequest('/orders', {
+            method: 'POST',
+            body: JSON.stringify(orderPayload)
+          });
 
-        // Immediately clear cart upon order placement
-        try {
-          if (window.LANE4_CART && typeof window.LANE4_CART.clear === 'function') {
-            await window.LANE4_CART.clear();
-          } else {
-            await window.lane4ApiRequest(`/cart?guestId=${encodeURIComponent(guestId)}`, {
-              method: 'DELETE'
-            });
-          }
-          window.dispatchEvent(new CustomEvent('lane4:cart-cleared'));
-        } catch (_) {}
+          createdOrder = Object.assign({}, orderRes.data || {}, {
+            shippingAddress: (orderRes.data && orderRes.data.shippingAddress) || orderPayload.shippingAddress
+          });
+          pendingCreatedOrder = createdOrder;
+          pendingCartSignature = cartSignature;
+        }
 
-        // 2. Upload Payment Proof
+        // 2. Upload Payment Proof (must succeed before cart is cleared)
         const formData = new FormData();
         formData.append('orderId', createdOrder.orderId);
+        if (createdOrder.orderAccessToken) {
+          formData.append('orderAccessToken', createdOrder.orderAccessToken);
+        }
         formData.append('upiReferenceNumber', utr);
         formData.append('screenshot', screenshot);
 
@@ -1020,10 +1072,20 @@
           body: formData
         });
 
-        // 3. Clear cart cache and render order success receipt
-        if (window.LANE4_CART && typeof window.LANE4_CART.clear === 'function') {
-          await window.LANE4_CART.clear();
-        } else if (window.LANE4_CART && window.LANE4_CART.refresh) {
+        pendingCreatedOrder = null;
+        pendingCartSignature = null;
+
+        // 3. Clear cart ONLY after full order + payment proof submission succeeds
+        try {
+          if (window.LANE4_CART && typeof window.LANE4_CART.clear === 'function') {
+            await window.LANE4_CART.clear();
+          } else {
+            await window.lane4ApiRequest(`/cart?guestId=${encodeURIComponent(guestId)}`, {
+              method: 'DELETE'
+            });
+          }
+        } catch (_) {}
+        if (window.LANE4_CART && window.LANE4_CART.refresh) {
           window.LANE4_CART.refresh();
         }
         window.dispatchEvent(new CustomEvent('lane4:cart-cleared'));
@@ -1125,13 +1187,18 @@
     const itemsPurchasedHtml = (order.items || []).map(it => `
       <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #eeeeee;font-size:13.5px;">
         <div>
-          <span style="font-weight:500;color:#111111;">${it.name}</span>
-          ${it.size || it.color ? `<span style="color:#777777;font-size:12px;"> (${[it.size, it.color].filter(Boolean).join(', ')})</span>` : ''}
-          <span style="color:#777777;"> &times; ${it.quantity}</span>
+          <span style="font-weight:500;color:#111111;">${escapeHtml(it.name)}</span>
+          ${it.size || it.color ? `<span style="color:#777777;font-size:12px;"> (${escapeHtml([it.size, it.color].filter(Boolean).join(', '))})</span>` : ''}
+          <span style="color:#777777;"> &times; ${escapeHtml(it.quantity)}</span>
         </div>
-        <div style="font-weight: 500;color:#111111;">${it.totalPriceFormatted || window.LANE4.formatINR(it.pricePaise * it.quantity)}</div>
+        <div style="font-weight: 500;color:#111111;">${escapeHtml(it.totalPriceFormatted || window.LANE4.formatINR(it.pricePaise * it.quantity))}</div>
       </div>
     `).join('');
+
+    const safeOrderRef = escapeHtml(order.orderNumber || order.orderId);
+    const safeShipSummary = order.shippingAddress
+      ? escapeHtml(`${order.shippingAddress.addressee}, ${order.shippingAddress.addressLine1}${order.shippingAddress.addressLine2 ? ', ' + order.shippingAddress.addressLine2 : ''}, ${order.shippingAddress.city}, ${order.shippingAddress.state} - ${order.shippingAddress.postalCode}`)
+      : '';
 
     mainContainer.innerHTML = `
       <div style="margin:20px auto 40px;padding:40px 32px;background:#ffffff;border:1px solid rgba(0,0,0,0.08);border-radius:0px;box-shadow:0 25px 50px -12px rgba(0,0,0,0.08);text-align:center;font-family:'Generalsans','General Sans',sans-serif;">
@@ -1150,14 +1217,14 @@
         </div>
 
         <p style="font-size:14px;color:#555555;line-height:1.6;margin:0 0 22px 0;">
-          Thank you for ordering with <strong>The Lane4 Performance Store</strong>. Your order <strong>#${order.orderNumber || order.orderId}</strong> has been logged.
+          Thank you for ordering with <strong>The Lane4 Performance Store</strong>. Your order <strong>#${safeOrderRef}</strong> has been logged.
         </p>
 
         <!-- Order Details Card -->
         <div style="background:#ffffff;border:1px solid #eeeeee;border-radius:0px;padding:22px;text-align:left;margin-bottom:22px;font-size:13.5px;line-height:1.7;">
           <div style="display:flex;justify-content:space-between;border-bottom:1px solid #eeeeee;padding-bottom:10px;margin-bottom:12px;">
-            <div><span style="color:#777777;">Order Number:</span> <strong style="color:#111111;">#${order.orderNumber || order.orderId}</strong></div>
-            <div><span style="color:#777777;">Total Paid:</span> <strong style="font-size:15px;color:#111111;">${order.pricing ? order.pricing.finalPayableFormatted : ''}</strong></div>
+            <div><span style="color:#777777;">Order Number:</span> <strong style="color:#111111;">#${safeOrderRef}</strong></div>
+            <div><span style="color:#777777;">Total Paid:</span> <strong style="font-size:15px;color:#111111;">${escapeHtml(order.pricing ? order.pricing.finalPayableFormatted : '')}</strong></div>
           </div>
           
           <div style="margin-bottom:12px;">
@@ -1168,19 +1235,19 @@
           <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid #eeeeee;">
             <div>
               <span style="color:#777777;font-size:11.5px;display:block;font-weight: 500;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:3px;">Shipping To</span>
-              <strong style="font-weight:500;color:#111111;">${order.shippingAddress ? `${order.shippingAddress.addressee}, ${order.shippingAddress.addressLine1}${order.shippingAddress.addressLine2 ? ', ' + order.shippingAddress.addressLine2 : ''}, ${order.shippingAddress.city}, ${order.shippingAddress.state} - ${order.shippingAddress.postalCode}` : ''}</strong>
+              <strong style="font-weight:500;color:#111111;">${safeShipSummary}</strong>
             </div>
             <div>
               <span style="color:#777777;font-size:11.5px;display:block;font-weight: 500;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:3px;">Payment Info</span>
               <span style="color:#333333;">Method: <strong>Manual UPI Instant Transfer</strong></span><br/>
-              ${utrNumber ? `<span style="color:#333333;">12-Digit Ref (UTR): <code style="background:#f5f5f5;border:1px solid #e5e5e5;padding:2px 6px;border-radius:0px;font-weight: 500;color:#111111;">${utrNumber}</code></span>` : ''}
+              ${utrNumber ? `<span style="color:#333333;">12-Digit Ref (UTR): <code style="background:#f5f5f5;border:1px solid #e5e5e5;padding:2px 6px;border-radius:0px;font-weight: 500;color:#111111;">${escapeHtml(utrNumber)}</code></span>` : ''}
             </div>
           </div>
         </div>
 
         <!-- Verification Notice -->
         <div style="background:#fafafa;border:1px solid #e5e5e5;border-left:3px solid #111111;border-radius:0px;padding:16px 20px;font-size:12.5px;color:#444444;line-height:1.6;margin-bottom:28px;text-align:left;">
-          <strong style="color:#111111;">Order Reference:</strong> #${order.orderNumber || order.orderId}<br />
+          <strong style="color:#111111;">Order Reference:</strong> #${safeOrderRef}<br />
           Our team verifies payment transfers promptly during business hours. Once verified, order status updates in your Swimmer Account and delivery dispatch details will be sent directly to your email.
         </div>
 

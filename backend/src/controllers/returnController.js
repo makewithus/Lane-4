@@ -4,10 +4,10 @@ const { sendSuccess } = require('../utils/response');
 class ReturnController {
   async submitReturn(req, res, next) {
     try {
-      const { orderId, items, reason, upiIdForRefund, orderAccessToken } = req.body;
+      const { orderId, items, reason, comments, upiIdForRefund, orderAccessToken } = req.body;
       const token = orderAccessToken || req.headers['x-order-token'] || '';
       const returnRecord = await returnService.submitReturn(
-        { orderId, items, reason, upiIdForRefund, orderAccessToken: token },
+        { orderId, items, reason, comments, upiIdForRefund, orderAccessToken: token },
         req.user
       );
       return sendSuccess(res, returnRecord, 'Return request submitted. Our team will review and contact you.', 201);

@@ -48,7 +48,7 @@ class AdminController {
 
   async getOrder(req, res, next) {
     try {
-      const order = await orderService.getOrderById(req.params.id);
+      const order = await orderService.getOrderById(req.params.id, req.user);
       if (!order) return sendError(res, 'NOT_FOUND', 'Order not found', null, 404);
       return sendSuccess(res, order);
     } catch (err) {
@@ -410,9 +410,10 @@ class AdminController {
   // Customers
   async listCustomers(req, res, next) {
     try {
+      const { sanitizeUserRecord } = require('../utils/passwordHash');
       const db = getDb();
       const snap = await db.collection('users').get();
-      let customers = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+      let customers = snap.docs.map(d => sanitizeUserRecord({ ...d.data(), id: d.id }));
 
       // Filter out administrator accounts
       customers = customers.filter(c => {

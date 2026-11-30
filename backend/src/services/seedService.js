@@ -1,4 +1,4 @@
-const crypto = require('crypto');
+const { hashPassword } = require('../utils/passwordHash');
 const productService = require('./productService');
 const categoryService = require('./categoryService');
 const couponService = require('./couponService');
@@ -33,7 +33,8 @@ class SeedService {
 
     const email = config.adminBootstrap.email;
     const password = config.adminBootstrap.password;
-    const passwordHash = crypto.createHash('sha256').update(password).digest('hex');
+    if (!email || !password) return;
+    const passwordHash = hashPassword(password);
 
     try {
       const snap = await db.collection('adminUsers').where('email', '==', email).limit(1).get();

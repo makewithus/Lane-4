@@ -11,11 +11,7 @@
   <script>
     (function() {
       try {
-        if (localStorage.getItem('lane4_admin_token')) {
-          document.documentElement.classList.add('admin-authed');
-        } else {
-          document.documentElement.classList.add('admin-unauthed');
-        }
+        document.documentElement.classList.add('admin-unauthed');
       } catch(e) {}
     })();
   </script>

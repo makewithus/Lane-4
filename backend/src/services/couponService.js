@@ -1,6 +1,54 @@
+const crypto = require('crypto');
 const { getDb } = require('../config/firebaseAdmin');
 const { formatINR, rupeesToPaise } = require('../utils/currency');
 const { logger } = require('../utils/logger');
+
+function toDateValue(val) {
+  if (!val) return null;
+  if (val instanceof Date) return Number.isNaN(val.getTime()) ? null : val;
+  if (typeof val.toDate === 'function') {
+    const converted = val.toDate();
+    return converted instanceof Date && !Number.isNaN(converted.getTime()) ? converted : null;
+  }
+  if (typeof val === 'object' && typeof val._seconds === 'number') {
+    const ms = val._seconds * 1000 + Math.floor((val._nanoseconds || 0) / 1e6);
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof val === 'object' && typeof val.seconds === 'number') {
+    const ms = val.seconds * 1000 + Math.floor((val.nanoseconds || 0) / 1e6);
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(val);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function buildRedemptionDocId(cleanCode, customerId = null, customerEmail = null) {
+  const key = customerId
+    ? `uid:${String(customerId).trim()}`
+    : (customerEmail ? `email:${String(customerEmail).toLowerCase().trim()}` : '');
+  if (!key) return null;
+  const hash = crypto.createHash('sha256').update(key).digest('hex').slice(0, 24);
+  return `${cleanCode}_${hash}`;
+}
+
+function resolvePaiseValue(paiseField, legacyField, legacyUnit) {
+  if (paiseField !== undefined && paiseField !== null && paiseField !== '') {
+    const parsed = Number(paiseField);
+    return Number.isFinite(parsed) ? Math.max(0, Math.round(parsed)) : 0;
+  }
+  if (legacyField === undefined || legacyField === null || legacyField === '') {
+    return null;
+  }
+  const numeric = Number(legacyField);
+  if (!Number.isFinite(numeric) || numeric < 0) return 0;
+  if (legacyUnit === 'rupees') {
+    return rupeesToPaise(numeric);
+  }
+  // Existing documents store fixed amounts and caps directly in paise (e.g. LANE4PRO: 20000)
+  return Math.round(numeric);
+}
 
 const INITIAL_COUPONS = [
   {
@@ -22,6 +70,8 @@ const INITIAL_COUPONS = [
     description: 'Flat ₹ 200 off on orders above ₹ 1,499',
     discountType: 'fixed_amount',
     discountValue: 20000, // ₹ 200 in paise
+    discountValuePaise: 20000,
+    discountUnit: 'paise',
     minOrderValuePaise: 149900,
     startDate: new Date('2024-01-01'),
     expiryDate: new Date('2030-12-31'),
@@ -55,7 +105,7 @@ class CouponService {
     }
   }
 
-  async validateCoupon({ code, subtotalPaise, customerId = null }) {
+  async validateCoupon({ code, subtotalPaise, customerId = null, customerEmail = null }) {
     if (!code || typeof code !== 'string') {
       throw new Error('Please provide a coupon code.');
     }
@@ -75,23 +125,39 @@ class CouponService {
       if (isExhausted && coupon.isActive) {
         try {
           await doc.ref.update({ isActive: false, deactivatedReason: 'redemptions_exhausted', updatedAt: new Date() });
-        } catch (_) {}
+        } catch (_) { }
       }
       throw new Error(`Coupon "${cleanCode}" is no longer active (all redemptions used).`);
     }
 
     const now = new Date();
-    if (coupon.startDate && new Date(coupon.startDate) > now) {
-      throw new Error(`Coupon "${cleanCode}" has not started yet.`);
+    if (coupon.startDate) {
+      const startAt = toDateValue(coupon.startDate);
+      if (!startAt || startAt > now) {
+        throw new Error(`Coupon "${cleanCode}" has not started yet.`);
+      }
     }
 
-    if (coupon.expiryDate && new Date(coupon.expiryDate) < now) {
-      throw new Error(`Coupon "${cleanCode}" has expired.`);
+    if (coupon.expiryDate) {
+      const expiresAt = toDateValue(coupon.expiryDate);
+      if (!expiresAt || expiresAt < now) {
+        throw new Error(`Coupon "${cleanCode}" has expired.`);
+      }
+    }
+
+    if (coupon.perCustomerLimit && coupon.perCustomerLimit > 0) {
+      const redemptionDocId = buildRedemptionDocId(cleanCode, customerId, customerEmail);
+      if (redemptionDocId) {
+        const redemptionDoc = await db.collection('couponRedemptions').doc(redemptionDocId).get();
+        if (redemptionDoc.exists && (redemptionDoc.data().usedCount || 0) >= coupon.perCustomerLimit) {
+          throw new Error(`Coupon "${cleanCode}" per-customer usage limit has been reached.`);
+        }
+      }
     }
 
     // Min Order Value check (handling both minOrderValuePaise and minOrderValue in rupees)
-    const minOrderPaise = coupon.minOrderValuePaise !== undefined 
-      ? coupon.minOrderValuePaise 
+    const minOrderPaise = coupon.minOrderValuePaise !== undefined && coupon.minOrderValuePaise !== null
+      ? Math.max(0, Math.round(Number(coupon.minOrderValuePaise) || 0))
       : (coupon.minOrderValue ? rupeesToPaise(coupon.minOrderValue) : 0);
 
     if (subtotalPaise < minOrderPaise) {
@@ -100,8 +166,8 @@ class CouponService {
     }
 
     // Max Order Value check (if coupon specifies an upper ceiling for order eligibility)
-    const maxOrderPaise = coupon.maxOrderValuePaise !== undefined
-      ? coupon.maxOrderValuePaise
+    const maxOrderPaise = coupon.maxOrderValuePaise !== undefined && coupon.maxOrderValuePaise !== null
+      ? Math.max(0, Math.round(Number(coupon.maxOrderValuePaise) || 0))
       : (coupon.maxOrderValue ? rupeesToPaise(coupon.maxOrderValue) : null);
 
     if (maxOrderPaise && subtotalPaise > maxOrderPaise) {
@@ -113,31 +179,26 @@ class CouponService {
       throw new Error(`Coupon "${cleanCode}" usage limit has been reached.`);
     }
 
-    // Resolve max discount cap in paise
-    let maxCapPaise = null;
-    if (coupon.maxDiscountPaise !== undefined && coupon.maxDiscountPaise !== null) {
-      maxCapPaise = coupon.maxDiscountPaise;
-    } else if (coupon.maxDiscount !== undefined && coupon.maxDiscount !== null && coupon.maxDiscount !== '') {
-      maxCapPaise = typeof coupon.maxDiscount === 'number' && coupon.maxDiscount > 1000 ? coupon.maxDiscount : rupeesToPaise(coupon.maxDiscount);
-    }
+    // Resolve max discount cap in paise without threshold heuristics
+    const maxCapPaise = resolvePaiseValue(coupon.maxDiscountPaise, coupon.maxDiscount, coupon.maxDiscountUnit || coupon.discountUnit);
 
     // Calculate discount in Paise
     let discountPaise = 0;
     if (coupon.discountType === 'percentage') {
-      discountPaise = Math.round((subtotalPaise * coupon.discountValue) / 100);
-      if (maxCapPaise && discountPaise > maxCapPaise) {
+      discountPaise = Math.round((subtotalPaise * (Number(coupon.discountValue) || 0)) / 100);
+      if (maxCapPaise !== null && maxCapPaise > 0 && discountPaise > maxCapPaise) {
         discountPaise = maxCapPaise;
       }
     } else if (coupon.discountType === 'fixed_amount') {
-      const fixedPaise = coupon.discountValuePaise || (coupon.discountValue > 1000 ? coupon.discountValue : rupeesToPaise(coupon.discountValue));
+      const fixedPaise = resolvePaiseValue(coupon.discountValuePaise, coupon.discountValue, coupon.discountUnit) || 0;
       discountPaise = Math.min(fixedPaise, subtotalPaise);
-      if (maxCapPaise && discountPaise > maxCapPaise) {
+      if (maxCapPaise !== null && maxCapPaise > 0 && discountPaise > maxCapPaise) {
         discountPaise = maxCapPaise;
       }
     }
 
     // Absolute cap: discount cannot exceed subtotal
-    discountPaise = Math.min(discountPaise, subtotalPaise);
+    discountPaise = Math.max(0, Math.min(discountPaise, subtotalPaise));
 
     return {
       isValid: true,
@@ -150,42 +211,75 @@ class CouponService {
     };
   }
 
-  async recordCouponRedemption(code, customerId = null) {
+  async recordCouponRedemption(code, customerId = null, customerEmail = null) {
     if (!code) return;
     const cleanCode = code.toUpperCase().trim();
     const db = getDb();
     const docRef = db.collection('coupons').doc(cleanCode);
-    const doc = await docRef.get();
-    if (doc.exists) {
+    const redemptionDocId = buildRedemptionDocId(cleanCode, customerId, customerEmail);
+    const redemptionRef = redemptionDocId ? db.collection('couponRedemptions').doc(redemptionDocId) : null;
+
+    await db.runTransaction(async (transaction) => {
+      const doc = await transaction.get(docRef);
+      const redemptionDoc = redemptionRef ? await transaction.get(redemptionRef) : null;
+      if (!doc.exists) return;
+
       const data = doc.data();
       const current = (data.usedCount || 0) + 1;
       const totalLimit = data.totalUsageLimit;
       const isExhausted = Boolean(totalLimit && current >= totalLimit);
-      await docRef.update({
+
+      transaction.update(docRef, {
         usedCount: current,
         ...(isExhausted ? { isActive: false, deactivatedReason: 'redemptions_exhausted' } : {}),
         updatedAt: new Date()
       });
-    }
+
+      if (redemptionRef) {
+        const prevCustomerCount = redemptionDoc && redemptionDoc.exists ? (redemptionDoc.data().usedCount || 0) : 0;
+        transaction.set(redemptionRef, {
+          couponCode: cleanCode,
+          customerId: customerId || null,
+          customerEmail: customerEmail ? String(customerEmail).toLowerCase().trim() : null,
+          usedCount: prevCustomerCount + 1,
+          updatedAt: new Date()
+        }, { merge: true });
+      }
+    });
   }
 
-  async revertCouponRedemption(code) {
+  async revertCouponRedemption(code, customerId = null, customerEmail = null) {
     if (!code) return;
     const cleanCode = code.toUpperCase().trim();
     const db = getDb();
     const docRef = db.collection('coupons').doc(cleanCode);
-    const doc = await docRef.get();
-    if (doc.exists) {
+    const redemptionDocId = buildRedemptionDocId(cleanCode, customerId, customerEmail);
+    const redemptionRef = redemptionDocId ? db.collection('couponRedemptions').doc(redemptionDocId) : null;
+
+    await db.runTransaction(async (transaction) => {
+      const doc = await transaction.get(docRef);
+      const redemptionDoc = redemptionRef ? await transaction.get(redemptionRef) : null;
+      if (!doc.exists) return;
+
       const data = doc.data();
       const current = Math.max(0, (data.usedCount || 0) - 1);
       const totalLimit = data.totalUsageLimit;
       const canReactivate = Boolean(totalLimit && current < totalLimit && data.deactivatedReason === 'redemptions_exhausted');
-      await docRef.update({
+
+      transaction.update(docRef, {
         usedCount: current,
         ...(canReactivate ? { isActive: true, deactivatedReason: null } : {}),
         updatedAt: new Date()
       });
-    }
+
+      if (redemptionRef && redemptionDoc && redemptionDoc.exists) {
+        const nextCustomerCount = Math.max(0, (redemptionDoc.data().usedCount || 0) - 1);
+        transaction.update(redemptionRef, {
+          usedCount: nextCustomerCount,
+          updatedAt: new Date()
+        });
+      }
+    });
   }
 
   async listCoupons() {
@@ -202,7 +296,7 @@ class CouponService {
         if (data.isActive !== false) {
           try {
             await d.ref.update({ isActive: false, deactivatedReason: 'redemptions_exhausted', updatedAt: new Date() });
-          } catch (_) {}
+          } catch (_) { }
         }
       }
       results.push({
@@ -221,16 +315,32 @@ class CouponService {
     const cleanCode = data.code.toUpperCase().trim();
     const db = getDb();
     const docRef = db.collection('coupons').doc(cleanCode);
+    const discountType = data.discountType || 'percentage';
+    const discountValuePaise = discountType === 'fixed_amount'
+      ? (data.discountValuePaise !== undefined && data.discountValuePaise !== null
+        ? Math.max(0, Math.round(Number(data.discountValuePaise) || 0))
+        : rupeesToPaise(data.discountValue || 0))
+      : null;
 
     const newCoupon = {
       code: cleanCode,
       description: data.description || '',
-      discountType: data.discountType || 'percentage',
-      discountValue: data.discountType === 'percentage' ? parseInt(data.discountValue, 10) : rupeesToPaise(data.discountValue),
-      minOrderValuePaise: rupeesToPaise(data.minOrderValue || 0),
-      maxDiscountPaise: data.maxDiscount ? rupeesToPaise(data.maxDiscount) : null,
-      startDate: data.startDate ? new Date(data.startDate) : new Date(),
-      expiryDate: data.expiryDate ? new Date(data.expiryDate) : new Date('2030-12-31'),
+      discountType,
+      discountValue: discountType === 'percentage' ? parseInt(data.discountValue, 10) : discountValuePaise,
+      ...(discountType === 'fixed_amount' ? { discountValuePaise, discountUnit: 'paise' } : {}),
+      minOrderValuePaise: data.minOrderValuePaise !== undefined ? Math.max(0, Math.round(Number(data.minOrderValuePaise) || 0)) : rupeesToPaise(data.minOrderValue || 0),
+      maxDiscountPaise: data.maxDiscountPaise !== undefined && data.maxDiscountPaise !== null
+        ? Math.max(0, Math.round(Number(data.maxDiscountPaise) || 0))
+        : (data.maxDiscount ? rupeesToPaise(data.maxDiscount) : null),
+      ...(data.maxOrderValue !== undefined || data.maxOrderValuePaise !== undefined
+        ? {
+          maxOrderValuePaise: data.maxOrderValuePaise !== undefined && data.maxOrderValuePaise !== null
+            ? Math.max(0, Math.round(Number(data.maxOrderValuePaise) || 0))
+            : (data.maxOrderValue ? rupeesToPaise(data.maxOrderValue) : null)
+        }
+        : {}),
+      startDate: data.startDate ? (toDateValue(data.startDate) || new Date()) : new Date(),
+      expiryDate: data.expiryDate ? (toDateValue(data.expiryDate) || new Date('2030-12-31')) : new Date('2030-12-31'),
       totalUsageLimit: data.totalUsageLimit ? parseInt(data.totalUsageLimit, 10) : null,
       usedCount: 0,
       perCustomerLimit: parseInt(data.perCustomerLimit, 10) || 1,
@@ -247,10 +357,26 @@ class CouponService {
     const cleanCode = code.toUpperCase().trim();
     const db = getDb();
     const docRef = db.collection('coupons').doc(cleanCode);
+    const existingDoc = await docRef.get();
+    if (!existingDoc.exists) {
+      const err = new Error(`Coupon "${cleanCode}" not found.`);
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const existing = existingDoc.data();
+    const effectiveType = data.discountType || existing.discountType || 'percentage';
     const updates = {
       ...data,
       updatedAt: new Date()
     };
+
+    if (data.startDate !== undefined) {
+      updates.startDate = toDateValue(data.startDate) || new Date();
+    }
+    if (data.expiryDate !== undefined) {
+      updates.expiryDate = toDateValue(data.expiryDate) || new Date('2030-12-31');
+    }
     if (data.minOrderValue !== undefined) {
       updates.minOrderValuePaise = rupeesToPaise(data.minOrderValue || 0);
     }
@@ -260,9 +386,23 @@ class CouponService {
     if (data.maxOrderValue !== undefined) {
       updates.maxOrderValuePaise = data.maxOrderValue ? rupeesToPaise(data.maxOrderValue) : null;
     }
-    if (data.discountValue !== undefined && data.discountType !== 'percentage') {
-      updates.discountValue = rupeesToPaise(data.discountValue);
+    if (effectiveType === 'fixed_amount') {
+      if (data.discountValuePaise !== undefined && data.discountValuePaise !== null) {
+        const paise = Math.max(0, Math.round(Number(data.discountValuePaise) || 0));
+        updates.discountValuePaise = paise;
+        updates.discountValue = paise;
+        updates.discountUnit = 'paise';
+      } else if (data.discountValue !== undefined) {
+        const paise = rupeesToPaise(data.discountValue);
+        updates.discountValuePaise = paise;
+        updates.discountValue = paise;
+        updates.discountUnit = 'paise';
+      }
+    } else if (data.discountValue !== undefined) {
+      updates.discountValue = parseInt(data.discountValue, 10);
+      updates.discountValuePaise = null;
     }
+
     await docRef.update(updates);
     const updated = await docRef.get();
     return updated.data();

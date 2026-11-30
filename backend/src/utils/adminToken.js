@@ -1,8 +1,12 @@
 const crypto = require('crypto');
-const { config } = require('../config/environment');
+const { resolveSecretSet } = require('./jwtSecrets');
 
-function getAdminSecret() {
-  return process.env.ADMIN_JWT_SECRET || 'lane4-admin-super-secure-key-2026-athletic-secret';
+function getAdminSecretSet() {
+  return resolveSecretSet({
+    envKey: 'ADMIN_JWT_SECRET',
+    previousEnvKey: 'ADMIN_JWT_PREVIOUS_SECRETS',
+    devFallback: 'lane4-admin-super-secure-key-2026-athletic-secret'
+  });
 }
 
 const DEFAULT_EXPIRY_SECONDS = parseInt(process.env.ADMIN_JWT_EXPIRY_SECONDS, 10) || (2 * 3600); // 2 hours default
@@ -21,7 +25,18 @@ function base64UrlDecode(str) {
   return Buffer.from(str, 'base64').toString('utf8');
 }
 
+function signData(data, secret) {
+  return crypto
+    .createHmac('sha256', secret)
+    .update(data)
+    .digest('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+}
+
 function generateAdminJwt(payload, expiresInSeconds = DEFAULT_EXPIRY_SECONDS) {
+  const { primary } = getAdminSecretSet();
   const header = { alg: 'HS256', typ: 'JWT' };
   const now = Math.floor(Date.now() / 1000);
   const fullPayload = {
@@ -33,14 +48,7 @@ function generateAdminJwt(payload, expiresInSeconds = DEFAULT_EXPIRY_SECONDS) {
   const encodedHeader = base64UrlEncode(JSON.stringify(header));
   const encodedPayload = base64UrlEncode(JSON.stringify(fullPayload));
   const data = `${encodedHeader}.${encodedPayload}`;
-
-  const signature = crypto
-    .createHmac('sha256', getAdminSecret())
-    .update(data)
-    .digest('base64')
-    .replace(/=/g, '')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_');
+  const signature = signData(data, primary);
 
   return `${data}.${signature}`;
 }
@@ -54,16 +62,13 @@ function verifyAdminJwt(token) {
   const data = `${encodedHeader}.${encodedPayload}`;
 
   try {
-    const expectedSignature = crypto
-      .createHmac('sha256', getAdminSecret())
-      .update(data)
-      .digest('base64')
-      .replace(/=/g, '')
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_');
-
-    if (signature.length !== expectedSignature.length) return null;
-    const isValid = crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSignature));
+    const { verifySecrets } = getAdminSecretSet();
+    const sigBuf = Buffer.from(signature);
+    const isValid = verifySecrets.some(secret => {
+      const expected = signData(data, secret);
+      const expectedBuf = Buffer.from(expected);
+      return expectedBuf.length === sigBuf.length && crypto.timingSafeEqual(sigBuf, expectedBuf);
+    });
     if (!isValid) return null;
 
     const payload = JSON.parse(base64UrlDecode(encodedPayload));

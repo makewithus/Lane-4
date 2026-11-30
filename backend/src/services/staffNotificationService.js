@@ -2,6 +2,7 @@ const emailConfig = require('../config/email');
 const { wrapBrandedTemplate } = emailConfig;
 const { getDb } = require('../config/firebaseAdmin');
 const { logger } = require('../utils/logger');
+const { escapeHtml } = require('../utils/htmlSafe');
 
 /**
  * Mask 12-digit UPI UTR for safe logging and email subject lines
@@ -160,12 +161,16 @@ class StaffNotificationService {
             templateName: item.templateName
           });
 
+          if (!result || result.success === false) {
+            throw new Error((result && (result.error || result.message)) || `Email dispatch failed (${(result && result.status) || 'unknown'})`);
+          }
+
           await docRef.update({
             status: 'sent',
             attempts: (item.attempts || 0) + 1,
             sentAt: new Date(),
             updatedAt: new Date(),
-            deliveryResult: result?.status || 'sent'
+            deliveryResult: result.status || 'sent'
           });
 
           processedCount++;
@@ -255,15 +260,15 @@ class StaffNotificationService {
 
         const subject = `[Action Required] New Order #${orderNumber} Placed (${amount})`;
         const html = wrapBrandedTemplate(
-          `New Order Placed — #${orderNumber}`,
+          `New Order Placed — #${escapeHtml(orderNumber)}`,
           `
             <p>A new customer order has been placed on the Lane4 storefront.</p>
             <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px;">
-              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold; width: 40%;">Order Number:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">#${orderNumber}</td></tr>
-              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Customer:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${customer}</td></tr>
-              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Items Count:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${itemCount}</td></tr>
-              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Total Amount:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${amount}</td></tr>
-              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Payment Method:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${method}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold; width: 40%;">Order Number:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">#${escapeHtml(orderNumber)}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Customer:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(customer)}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Items Count:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(itemCount)}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Total Amount:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(amount)}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Payment Method:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(method)}</td></tr>
             </table>
             <p>The order is awaiting customer UPI payment verification.</p>
           `
@@ -395,14 +400,15 @@ class StaffNotificationService {
 
         const subject = `[Action Required] New Return Request ${returnId} for Order #${orderNumber}`;
         const html = wrapBrandedTemplate(
-          `New Return Request — ${returnId}`,
+          `New Return Request — ${escapeHtml(returnId)}`,
           `
             <p>A customer has submitted a return/exchange request.</p>
             <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px;">
-              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold; width: 40%;">Return ID:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-family: monospace;">${returnId}</td></tr>
-              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Order Reference:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">#${orderNumber}</td></tr>
-              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Customer Email:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${customer}</td></tr>
-              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Reason:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${reason}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold; width: 40%;">Return ID:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-family: monospace;">${escapeHtml(returnId)}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Order Reference:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">#${escapeHtml(orderNumber)}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Customer Email:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(customer)}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Reason:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(reason)}</td></tr>
+              ${returnData.comments ? `<tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Comments:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(returnData.comments)}</td></tr>` : ''}
             </table>
             <p>Please review the request details in the Admin Returns dashboard to authorize or decline.</p>
           `

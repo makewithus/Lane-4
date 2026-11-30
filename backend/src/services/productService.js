@@ -12,7 +12,11 @@ function generateProductHtmlPage(product) {
     return;
   }
   try {
-    const templatePath = path.resolve(__dirname, '../../../product/swim-training-fins.html');
+    if (!product || !product.slug || !/^[a-z0-9-]+$/i.test(product.slug)) return;
+    const productDir = path.resolve(__dirname, '../../../product');
+    const outputPath = path.resolve(productDir, `${product.slug}.html`);
+    if (!outputPath.startsWith(productDir + path.sep)) return;
+    const templatePath = path.resolve(productDir, 'swim-training-fins.html');
     if (!fs.existsSync(templatePath)) return;
     let html = fs.readFileSync(templatePath, 'utf8');
 
@@ -90,7 +94,6 @@ function generateProductHtmlPage(product) {
       html = html.replace(/Short-blade silicone training fins that build leg strength and improve kick technique without changing your natural stroke\./, product.description);
     }
 
-    const outputPath = path.resolve(__dirname, `../../../product/${product.slug}.html`);
     fs.writeFileSync(outputPath, html, 'utf8');
     logger.info(`Generated product storefront page: product/${product.slug}.html`);
   } catch (err) {
@@ -609,7 +612,7 @@ class ProductService {
     return this._hydrateSingleProductStock(db, data);
   }
 
-  async getProductById(id) {
+  async getProductById(id, allowUnpublished = false) {
     const db = getDb();
     if (!db) return null;
 
@@ -617,6 +620,9 @@ class ProductService {
     if (!doc.exists) return null;
     const data = doc.data();
     if (data.isDeleted) return null;
+    if (!allowUnpublished && (data.isPublished === false || data.slug === 'test-product-cap' || data.sku === '123')) {
+      return null;
+    }
     return this._hydrateSingleProductStock(db, data);
   }
 
@@ -731,6 +737,8 @@ class ProductService {
       category: data.category || data.categorySlug || 'swimming',
       categoryId: data.categoryId || '',
       categorySlug: data.categorySlug || data.category || 'swimming',
+      ...(data.hsnCode ? { hsnCode: String(data.hsnCode).trim() } : {}),
+      ...(data.gstRate !== undefined && data.gstRate !== null && data.gstRate !== '' ? { gstRate: Number(data.gstRate) } : {}),
       subcategory: data.subcategory || data.subcategorySlug || null,
       subcategorySlug: data.subcategorySlug || (data.subcategory ? data.subcategory.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') : null),
       pricePaise: regularPricePaise,
@@ -843,6 +851,12 @@ class ProductService {
     if (data.category || data.categorySlug) {
       updates.category = data.category || data.categorySlug;
       updates.categorySlug = data.categorySlug || data.category;
+    }
+    if (data.hsnCode !== undefined) {
+      updates.hsnCode = data.hsnCode ? String(data.hsnCode).trim() : null;
+    }
+    if (data.gstRate !== undefined) {
+      updates.gstRate = (data.gstRate !== null && data.gstRate !== '') ? Number(data.gstRate) : null;
     }
 
     if (data.subcategory !== undefined || data.subcategorySlug !== undefined) {

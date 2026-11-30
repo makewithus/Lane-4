@@ -3,9 +3,9 @@ const router = express.Router();
 const orderController = require('../controllers/orderController');
 const { optionalAuthenticate, authenticate } = require('../middleware/authenticate');
 const { validateRequest } = require('../middleware/validateRequest');
-const { createOrderValidator } = require('../validators');
+const { quoteValidator, createOrderValidator } = require('../validators');
 
-router.post('/quote', optionalAuthenticate, orderController.calculateQuote);
+router.post('/quote', optionalAuthenticate, quoteValidator, validateRequest, orderController.calculateQuote);
 
 router.post(
   '/',

@@ -1,6 +1,8 @@
 const crypto = require('crypto');
 const { getDb, getAuth } = require('../config/firebaseAdmin');
+const { config } = require('../config/environment');
 const { sendMail, wrapBrandedTemplate } = require('../config/email');
+const { hashPassword, sanitizeUserRecord } = require('../utils/passwordHash');
 const { logger } = require('../utils/logger');
 
 function normalizeIndianPhoneBackend(phone) {
@@ -60,7 +62,7 @@ class AuthService {
       // non-blocking
     }
 
-    const passwordHash = crypto.createHash('sha256').update(password).digest('hex');
+    const passwordHash = hashPassword(password);
 
     // 2. Create customer profile document in Firestore `users` collection
     const userProfile = {
@@ -118,7 +120,7 @@ class AuthService {
 
     const doc = await db.collection('users').doc(uid).get();
     if (!doc.exists) return null;
-    return doc.data();
+    return sanitizeUserRecord(doc.data());
   }
 
   async updateCustomerProfile(uid, data) {
@@ -133,7 +135,7 @@ class AuthService {
 
     await docRef.set(updates, { merge: true });
     const updated = await docRef.get();
-    return updated.data();
+    return sanitizeUserRecord(updated.data());
   }
 
   async listCustomerAddresses(uid) {
@@ -169,17 +171,18 @@ class AuthService {
     return { addressId, deleted: true };
   }
 
-  async verifyAdminLogin(uid) {
+  async verifyAdminLogin(uid, verifiedEmail = '') {
     const db = getDb();
     const auth = getAuth();
     if (!db || !auth) throw new Error('Auth system unavailable');
 
     let adminDoc = await db.collection('adminUsers').doc(uid).get();
     let effectiveUid = uid;
-    if (!adminDoc.exists) {
-      const defaultAdminSnap = await db.collection('adminUsers').where('email', '==', 'admin@lane4swim.in').limit(1).get();
-      if (!defaultAdminSnap.empty && (uid.includes('admin') || uid === 'admin_lane4swim_in')) {
-        adminDoc = defaultAdminSnap.docs[0];
+    const cleanVerifiedEmail = (verifiedEmail || '').toLowerCase().trim();
+    if (!adminDoc.exists && cleanVerifiedEmail) {
+      const emailSnap = await db.collection('adminUsers').where('email', '==', cleanVerifiedEmail).limit(1).get();
+      if (!emailSnap.empty) {
+        adminDoc = emailSnap.docs[0];
         effectiveUid = adminDoc.id;
       }
     }
@@ -189,7 +192,7 @@ class AuthService {
     }
 
     const adminData = adminDoc.data();
-    if (!adminData.isActive) {
+    if (adminData.isActive === false) {
       throw new Error('This administrator account has been deactivated.');
     }
 
@@ -198,7 +201,7 @@ class AuthService {
       lastLoginAt: new Date()
     });
 
-    return adminData;
+    return { ...adminData, uid: effectiveUid };
   }
 
   async requestPasswordReset(email) {
@@ -322,8 +325,8 @@ class AuthService {
       throw err;
     }
 
-    // Hash new password and update user in Firestore
-    const passwordHash = crypto.createHash('sha256').update(newPassword).digest('hex');
+    // Hash new password with unique per-user salt and update user in Firestore
+    const passwordHash = hashPassword(newPassword);
     const now = new Date();
     await db.collection('users').doc(tokenData.uid).update({
       passwordHash,

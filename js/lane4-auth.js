@@ -42,6 +42,29 @@ window.INDIAN_STATES = [
 ];
 
 (function () {
+  function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  function sanitizeHttpUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return '';
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed.length > 2048) return '';
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.toString();
+      }
+    } catch (_) {}
+    return '';
+  }
+
   function initAuthUI() {
     let user = window.LANE4.getUser();
 
@@ -1195,10 +1218,10 @@ window.INDIAN_STATES = [
           body: JSON.stringify({ email, password })
         });
 
-        const token = (res.data && res.data.token) || ('cust_token_' + btoa(JSON.stringify({ email, time: Date.now() })));
+        const token = res.data && res.data.token;
         const loggedInUser = res.data && res.data.user;
 
-        if (!loggedInUser) throw new Error('Invalid login response from server.');
+        if (!loggedInUser || !token) throw new Error('Invalid login response from server.');
 
         // Double check response role
         if (loggedInUser.role === 'admin' || loggedInUser.role === 'super_admin') {
@@ -1331,8 +1354,10 @@ window.INDIAN_STATES = [
           body: JSON.stringify({ email, password })
         });
 
-        const token = (loginRes.data && loginRes.data.token) || ('cust_token_' + btoa(JSON.stringify({ email, time: Date.now() })));
+        const token = loginRes.data && loginRes.data.token;
         const user = (loginRes.data && loginRes.data.user) || { email, displayName, role: 'customer' };
+
+        if (!token) throw new Error('Unable to establish authenticated session. Please sign in.');
 
         showAlert('Account created! Logging you in...', 'success');
         window.LANE4.setUser({
@@ -2091,8 +2116,8 @@ window.INDIAN_STATES = [
         if (returnSuccess) {
           returnSuccess.style.display = 'block';
           document.getElementById('lane4-return-success-msg').innerHTML = `
-            Reference ID: <strong style="color:#111111;">${ret.returnId || 'L4-RET'}</strong>.<br>
-            Our operations team has been notified. We will inspect your request and dispatch DTDC pickup instructions to your email (<code>${ord.customerEmail || ''}</code>).
+            Reference ID: <strong style="color:#111111;">${escapeHtml(ret.returnId || 'L4-RET')}</strong>.<br>
+            Our operations team has been notified. We will inspect your request and dispatch DTDC pickup instructions to your email (<code>${escapeHtml(ord.customerEmail || '')}</code>).
           `;
         }
       } catch (err) {
@@ -2105,10 +2130,12 @@ window.INDIAN_STATES = [
   }
 
   function renderTrackResult(ord) {
-    const resultEl = document.getElementById('lane4-order-track-result');
+    const resultEl = document.getElementById('lane4-track-result') || document.getElementById('lane4-order-track-result');
     if (!resultEl || !ord) return;
 
     const stepper = getOrderStepperData(ord);
+    const fallbackSearchUrl = `https://www.google.com/search?q=${encodeURIComponent((ord.fulfillment && ord.fulfillment.courierName ? ord.fulfillment.courierName : '') + ' ' + (ord.fulfillment && ord.fulfillment.trackingNumber ? ord.fulfillment.trackingNumber : ''))}`;
+    const safeTrackHref = (ord.fulfillment && ord.fulfillment.trackingUrl && sanitizeHttpUrl(ord.fulfillment.trackingUrl)) || fallbackSearchUrl;
 
     resultEl.style.display = 'block';
     resultEl.innerHTML = `
@@ -2116,11 +2143,11 @@ window.INDIAN_STATES = [
         <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px;">
           <div>
             <div style="font-size:10.5px;font-weight:600;color:#555555;text-transform:uppercase;letter-spacing: 0.3px;">Order Tracking Snapshot</div>
-            <div style="font-size:16px;font-weight:600;color:#000000;">#${ord.orderNumber || ord.orderId}</div>
+            <div style="font-size:16px;font-weight:600;color:#000000;">#${escapeHtml(ord.orderNumber || ord.orderId)}</div>
           </div>
           <div style="text-align:right;">
             <span style="font-size:10px;font-weight:600;padding:3px 8px;border-radius:0px;border:1px solid #000000;background:${stepper.paymentBadgeBg};color:${stepper.paymentBadgeColor};text-transform:uppercase;letter-spacing:0.5px;">
-              ${stepper.paymentBadgeText}
+              ${escapeHtml(stepper.paymentBadgeText)}
             </span>
           </div>
         </div>
@@ -2145,16 +2172,16 @@ window.INDIAN_STATES = [
         </div>
 
         <div style="font-size:12px;color:#222222;line-height:1.6;margin-bottom:12px;">
-          <div><strong>Current Fulfillment Status:</strong> <span style="text-transform:uppercase;font-weight:600;color:#000000;">${(ord.status || 'pending').replace(/_/g, ' ')}</span></div>
-          <div><strong>Delivery Destination:</strong> ${ord.shippingAddress ? `${ord.shippingAddress.city}, PIN ${ord.shippingAddress.postalCode}` : 'India'}</div>
-          <div><strong>Payable Order Total:</strong> ${ord.pricing ? ord.pricing.finalPayableFormatted : ''}</div>
+          <div><strong>Current Fulfillment Status:</strong> <span style="text-transform:uppercase;font-weight:600;color:#000000;">${escapeHtml((ord.status || 'pending').replace(/_/g, ' '))}</span></div>
+          <div><strong>Delivery Destination:</strong> ${ord.shippingAddress ? `${escapeHtml(ord.shippingAddress.city)}, PIN ${escapeHtml(ord.shippingAddress.postalCode)}` : 'India'}</div>
+          <div><strong>Payable Order Total:</strong> ${escapeHtml(ord.pricing ? ord.pricing.finalPayableFormatted : '')}</div>
         </div>
 
         ${ord.fulfillment && ord.fulfillment.trackingNumber ? `
           <div style="background:#ffffff;border:1.5px solid #000000;border-radius:0px;padding:12px;margin-top:10px;">
-            <div style="font-size:10.5px;font-weight:600;color:#166534;text-transform:uppercase;letter-spacing: 0.3px;margin-bottom:4px;">Dispatched via ${ord.fulfillment.courierName || 'DTDC'}</div>
-            <div style="font-size:13px;font-weight:600;color:#000000;margin-bottom:8px;">AWB / Tracking #: <code>${ord.fulfillment.trackingNumber}</code></div>
-            <a href="${ord.fulfillment.trackingUrl || `https://www.google.com/search?q=${encodeURIComponent((ord.fulfillment.courierName || '') + ' ' + ord.fulfillment.trackingNumber)}`}" target="_blank" style="display:inline-flex;align-items:center;gap:6px;background:#000000;color:#ffffff;padding:8px 14px;border:1.5px solid #000000;border-radius:0px;font-size:11.5px;font-weight:600;text-decoration:none;letter-spacing: 0.3px;text-transform:uppercase;">
+            <div style="font-size:10.5px;font-weight:600;color:#166534;text-transform:uppercase;letter-spacing: 0.3px;margin-bottom:4px;">Dispatched via ${escapeHtml(ord.fulfillment.courierName || 'DTDC')}</div>
+            <div style="font-size:13px;font-weight:600;color:#000000;margin-bottom:8px;">AWB / Tracking #: <code>${escapeHtml(ord.fulfillment.trackingNumber)}</code></div>
+            <a href="${escapeHtml(safeTrackHref)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;background:#000000;color:#ffffff;padding:8px 14px;border:1.5px solid #000000;border-radius:0px;font-size:11.5px;font-weight:600;text-decoration:none;letter-spacing: 0.3px;text-transform:uppercase;">
               <span>LIVE COURIER TRACKING</span>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
             </a>
@@ -2274,8 +2301,8 @@ window.INDIAN_STATES = [
 
     const detailsPanel = document.getElementById('lane4-order-details-panel');
     const accountPanel = document.getElementById('lane4-account-panel');
-    const trackPanel = document.getElementById('lane4-track-panel');
-    const trackResult = document.getElementById('lane4-order-track-result');
+    const trackPanel = document.getElementById('lane4-track-form') || document.getElementById('lane4-track-panel');
+    const trackResult = document.getElementById('lane4-track-result') || document.getElementById('lane4-order-track-result');
 
     // 1. If viewing single order details
     if (detailsPanel && detailsPanel.style.display !== 'none' && activeViewingOrderId) {

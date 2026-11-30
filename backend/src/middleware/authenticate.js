@@ -21,6 +21,19 @@ async function authenticate(req, res, next) {
   // 1. Verify cryptographic Admin Session JWT
   const adminPayload = verifyAdminJwt(token);
   if (adminPayload) {
+    try {
+      const db = getDb();
+      if (db && adminPayload.uid) {
+        const adminDoc = await db.collection('adminUsers').doc(adminPayload.uid).get();
+        if (adminDoc.exists && adminDoc.data().isActive === false) {
+          return sendError(res, 'ACCOUNT_DEACTIVATED', 'This administrator account has been deactivated.', null, 403);
+        }
+      }
+    } catch (adminErr) {
+      logger.warn('Failed admin account active check', { message: adminErr.message });
+      return sendError(res, 'AUTH_UNAVAILABLE', 'Unable to verify administrator session.', null, 503);
+    }
+
     const { ROLE_PERMISSIONS } = require('../constants/roles');
     const role = adminPayload.role || 'super_admin';
     const rolePerms = ROLE_PERMISSIONS[role] || [];
@@ -42,13 +55,20 @@ async function authenticate(req, res, next) {
   // 1b. Cryptographically Verified Customer Session JWT
   const customerPayload = verifyCustomerJwt(token);
   if (customerPayload) {
-    // Invalidate session if password was reset after token issuance
+    let dbEmailVerified = Boolean(customerPayload.emailVerified);
+    // Invalidate session if account is suspended/deactivated or password was reset after token issuance
     try {
       const db = getDb();
       if (db) {
         const userDoc = await db.collection('users').doc(customerPayload.uid).get();
         if (userDoc.exists) {
           const userData = userDoc.data();
+          if (userData.status === 'suspended' || userData.status === 'deactivated') {
+            return sendError(res, 'ACCOUNT_DEACTIVATED', 'Your account has been deactivated. Please contact support.', null, 403);
+          }
+          if (userData.emailVerified === true) {
+            dbEmailVerified = true;
+          }
           if (userData.passwordChangedAt) {
             const changedAtMs = userData.passwordChangedAt.toMillis
               ? userData.passwordChangedAt.toMillis()
@@ -65,6 +85,7 @@ async function authenticate(req, res, next) {
       }
     } catch (authErr) {
       logger.warn('Failed session revocation check', { message: authErr.message });
+      return sendError(res, 'AUTH_UNAVAILABLE', 'Unable to verify session status. Please try again.', null, 503);
     }
 
     req.user = {
@@ -73,7 +94,7 @@ async function authenticate(req, res, next) {
       displayName: customerPayload.displayName || '',
       role: 'customer',
       permissions: [],
-      emailVerified: Boolean(customerPayload.emailVerified),
+      emailVerified: dbEmailVerified,
       token: customerPayload
     };
     return next();
@@ -141,12 +162,20 @@ async function optionalAuthenticate(req, res, next) {
   // Check Customer JWT
   const customerPayload = verifyCustomerJwt(token);
   if (customerPayload) {
+    let dbEmailVerified = Boolean(customerPayload.emailVerified);
     try {
       const db = getDb();
       if (db) {
         const userDoc = await db.collection('users').doc(customerPayload.uid).get();
         if (userDoc.exists) {
           const userData = userDoc.data();
+          if (userData.status === 'suspended' || userData.status === 'deactivated') {
+            req.user = null;
+            return next();
+          }
+          if (userData.emailVerified === true) {
+            dbEmailVerified = true;
+          }
           if (userData.passwordChangedAt) {
             const changedAtMs = userData.passwordChangedAt.toMillis
               ? userData.passwordChangedAt.toMillis()
@@ -162,7 +191,10 @@ async function optionalAuthenticate(req, res, next) {
           }
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      req.user = null;
+      return next();
+    }
 
     req.user = {
       uid: customerPayload.uid,
@@ -170,7 +202,7 @@ async function optionalAuthenticate(req, res, next) {
       displayName: customerPayload.displayName || '',
       role: 'customer',
       permissions: [],
-      emailVerified: Boolean(customerPayload.emailVerified),
+      emailVerified: dbEmailVerified,
       token: customerPayload
     };
     return next();

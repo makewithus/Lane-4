@@ -21,40 +21,76 @@ app.set('trust proxy', 1);
 // Disable ETag header generation across the entire app to prevent 304 Not Modified responses
 app.set('etag', false);
 
-// Security Headers with relaxed CSP to support Webflow assets, fonts and Cloudinary
+// Security Headers with baseline CSP compatible with local Webflow assets, fonts and Cloudinary
 app.use(
   helmet({
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'"],
+        scriptSrcAttr: ["'unsafe-inline'"],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com', 'https:'],
+        connectSrc: [
+          "'self'",
+          'https://lane-4-ecommerce.onrender.com',
+          'https://identitytoolkit.googleapis.com',
+          'https://securetoken.googleapis.com',
+          'https://res.cloudinary.com'
+        ],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        frameAncestors: ["'self'"],
+        formAction: ["'self'"]
+      }
+    },
     crossOriginEmbedderPolicy: false
   })
 );
 
-// CORS configuration
-const allowedOrigins = [
-  config.frontendUrl,
-  'http://localhost:5000',
-  'http://127.0.0.1:5000',
-  'http://localhost:3000'
-];
+// Explicit Origin Allowlist CORS configuration (no wildcard reflection in production)
+function isOriginAllowed(origin) {
+  if (!origin) return true;
+  const normalized = String(origin).trim().replace(/\/+$/, '').toLowerCase();
+  const allowedOrigins = new Set([
+    'https://lane4-phi.vercel.app',
+    'https://lane-4-ecommerce.vercel.app',
+    'https://www.lane4shop.in',
+    'https://lane4shop.in'
+  ]);
+  if (config.frontendUrl) {
+    allowedOrigins.add(String(config.frontendUrl).trim().replace(/\/+$/, '').toLowerCase());
+  }
+  const extraOrigins = (process.env.ALLOWED_ORIGINS || '').split(',');
+  for (const item of extraOrigins) {
+    const clean = item.trim().replace(/\/+$/, '').toLowerCase();
+    if (clean) allowedOrigins.add(clean);
+  }
+  if (allowedOrigins.has(normalized)) {
+    return true;
+  }
+
+  const effectiveEnv = String(process.env.NODE_ENV || config.env || 'development').toLowerCase();
+  if (effectiveEnv === 'development' || effectiveEnv === 'test') {
+    try {
+      const parsed = new URL(normalized);
+      if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+        return true;
+      }
+    } catch (_) {}
+  }
+  return false;
+}
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (like mobile apps, curl, or same-origin)
-      if (!origin || allowedOrigins.includes(origin) || config.env === 'development') {
-        return callback(null, true);
-      }
-      try {
-        const url = new URL(origin);
-        if (url.hostname.endsWith('.in') || url.hostname.endsWith('.vercel.app')) {
-          return callback(null, true);
-        }
-      } catch (e) {}
-      return callback(null, true); // Permissive for storefront clients
+      return callback(null, isOriginAllowed(origin));
     },
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-guest-id']
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-guest-id', 'x-order-token']
   })
 );
 
@@ -170,38 +206,81 @@ if (config.env === 'production' && process.env.SERVE_FRONTEND !== 'true') {
     });
   });
 } else {
-  // Static file serving for local development only with optimal caching for instant page loads
+  // Static file serving for local development only with strict path & upload access guards
   const frontendRoot = path.resolve(__dirname, '../../');
-  // Block accidental exposure of backend source, tests, and config files when serving from repo root
+  const uploadsRoot = path.resolve(frontendRoot, 'uploads');
+  const { authenticate } = require('./middleware/authenticate');
+  const { requireAdmin } = require('./middleware/requireAdmin');
+
+  function decodeAndNormalizePath(rawPath) {
+    let decoded = String(rawPath || '');
+    for (let i = 0; i < 2; i++) {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) break;
+      decoded = next;
+    }
+    if (decoded.includes('\0') || decoded.includes('\\')) {
+      return null;
+    }
+    const normalized = path.posix.normalize(decoded);
+    if (normalized.includes('..')) {
+      return null;
+    }
+    return normalized.toLowerCase();
+  }
+
+  // Block accidental exposure of backend source, tests, deployment manifests, and config files
   app.use((req, res, next) => {
-    const reqPath = (req.path || '').toLowerCase();
-    const blockedPrefixes = ['/backend', '/tests', '/scripts', '/coverage', '/.git', '/.firebase', '/node_modules'];
-    const blockedExact = new Set([
+    let normalized;
+    try {
+      normalized = decodeAndNormalizePath(req.path || '');
+    } catch (_) {
+      return res.status(404).sendFile(path.join(frontendRoot, '404.html'));
+    }
+    if (!normalized) {
+      return res.status(404).sendFile(path.join(frontendRoot, '404.html'));
+    }
+
+    const blockedSegments = [
+      '/backend',
+      '/tests',
+      '/scripts',
+      '/coverage',
+      '/.git',
+      '/.firebase',
+      '/node_modules',
+      '/render.yaml',
       '/vercel.json',
       '/firestore.rules',
       '/firestore.indexes.json',
       '/firebase.json',
       '/.firebaserc',
-      '/readme.md',
       '/jest.config.js',
       '/package.json',
-      '/package-lock.json'
-    ]);
-    if (
-      blockedPrefixes.some(p => reqPath === p || reqPath.startsWith(p + '/')) ||
-      blockedExact.has(reqPath) ||
-      /^\/\.env/i.test(reqPath)
-    ) {
+      '/package-lock.json',
+      '/readme.md',
+      '/serviceaccountkey.json'
+    ];
+
+    const hitsBlockedSegment = blockedSegments.some(seg =>
+      normalized === seg ||
+      normalized.startsWith(seg + '/') ||
+      normalized.includes(seg + '/') ||
+      normalized.endsWith(seg)
+    );
+    const hitsSensitiveExt = /(\/\.env|\.md$|\.yaml$|\.yml$|\.log$|\.bak$|\.tmp$|\.pem$|\.rules$)/i.test(normalized);
+
+    if (hitsBlockedSegment || hitsSensitiveExt) {
       return res.status(404).sendFile(path.join(frontendRoot, '404.html'));
     }
     return next();
   });
+
   const staticOpts = {
     extensions: ['html', 'htm'],
     etag: true,
     lastModified: true,
     setHeaders: (res, filePath) => {
-      // In local development, avoid aggressive caching for JS/CSS so changes reflect instantly
       if (/\.(css|js)$/i.test(filePath)) {
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       } else if (/\.(png|jpg|jpeg|gif|svg|webp|woff2?|ico|ttf|eot)$/i.test(filePath)) {
@@ -211,13 +290,46 @@ if (config.env === 'production' && process.env.SERVE_FRONTEND !== 'true') {
       }
     }
   };
-  app.use('/uploads', express.static(path.join(frontendRoot, 'uploads'), staticOpts));
+
+  // Payment proof screenshots under /uploads/payments strictly require authenticated Admin staff
+  app.use('/uploads/payments', authenticate, requireAdmin, express.static(path.join(uploadsRoot, 'payments'), staticOpts));
+  app.use('/uploads', (req, res, next) => {
+    let decodedRel;
+    try {
+      decodedRel = decodeAndNormalizePath('/' + String(req.path || '').replace(/^\/+/, ''));
+    } catch (_) {
+      return res.status(404).end();
+    }
+    if (!decodedRel) {
+      return res.status(404).end();
+    }
+    if (decodedRel === '/payments' || decodedRel.startsWith('/payments/')) {
+      return authenticate(req, res, (authErr) => {
+        if (authErr) return next(authErr);
+        return requireAdmin(req, res, next);
+      });
+    }
+    return next();
+  }, express.static(uploadsRoot, staticOpts));
+
   app.use(express.static(frontendRoot, staticOpts));
+
+  function resolveSafeSlugPage(subdir, rawSlug) {
+    const cleanSlug = String(rawSlug || '').replace(/\.html$/i, '').trim();
+    if (!/^[a-z0-9-]+$/i.test(cleanSlug)) return null;
+    const baseDir = path.resolve(frontendRoot, subdir);
+    const candidate = path.resolve(baseDir, `${cleanSlug}.html`);
+    if (!candidate.startsWith(baseDir + path.sep)) return null;
+    return { cleanSlug, candidate };
+  }
 
   // Route dynamic categories, subcategories & products cleanly to detail templates in local dev, or 404 when missing
   app.get(['/category/:cat/:subcat', '/category/:cat/:subcat.html'], async (req, res) => {
     const catSlug = (req.params.cat || '').replace(/\.html$/i, '').toLowerCase().trim();
     const subSlug = (req.params.subcat || '').replace(/\.html$/i, '').toLowerCase().trim();
+    if (!/^[a-z0-9-]+$/i.test(catSlug) || !/^[a-z0-9-]+$/i.test(subSlug)) {
+      return res.status(404).sendFile(path.join(frontendRoot, '404.html'));
+    }
     try {
       const { getDb } = require('./config/firebaseAdmin');
       const db = getDb();
@@ -252,9 +364,12 @@ if (config.env === 'production' && process.env.SERVE_FRONTEND !== 'true') {
     return res.status(404).sendFile(path.join(frontendRoot, '404.html'));
   });
 
-  app.get(['/category/:slug', '/category/:slug.html'], async (req, res, next) => {
-    const slug = (req.params.slug || '').replace(/\.html$/i, '');
-    const candidate = path.join(frontendRoot, 'category', `${slug}.html`);
+  app.get(['/category/:slug', '/category/:slug.html'], async (req, res) => {
+    const resolved = resolveSafeSlugPage('category', req.params.slug);
+    if (!resolved) {
+      return res.status(404).sendFile(path.join(frontendRoot, '404.html'));
+    }
+    const { cleanSlug: slug, candidate } = resolved;
     if (fs.existsSync(candidate)) return res.sendFile(candidate);
     if (['index.htm', 'about', 'shop', 'gallery', 'contact-us', 'faq', 'checkout', 'blog'].includes(slug)) {
       return res.redirect(slug === 'index.htm' ? '/' : `/${slug}.html`);
@@ -276,9 +391,12 @@ if (config.env === 'production' && process.env.SERVE_FRONTEND !== 'true') {
     return res.status(404).sendFile(path.join(frontendRoot, '404.html'));
   });
 
-  app.get(['/product/:slug', '/product/:slug.html'], async (req, res, next) => {
-    const slug = (req.params.slug || '').replace(/\.html$/i, '');
-    const candidate = path.join(frontendRoot, 'product', `${slug}.html`);
+  app.get(['/product/:slug', '/product/:slug.html'], async (req, res) => {
+    const resolved = resolveSafeSlugPage('product', req.params.slug);
+    if (!resolved) {
+      return res.status(404).sendFile(path.join(frontendRoot, '404.html'));
+    }
+    const { cleanSlug: slug, candidate } = resolved;
     if (fs.existsSync(candidate)) return res.sendFile(candidate);
     if (['index.htm', 'about', 'shop', 'gallery', 'contact-us', 'faq', 'checkout', 'blog'].includes(slug)) {
       return res.redirect(slug === 'index.htm' ? '/' : `/${slug}.html`);
@@ -293,7 +411,11 @@ if (config.env === 'production' && process.env.SERVE_FRONTEND !== 'true') {
     return res.status(404).sendFile(path.join(frontendRoot, '404.html'));
   });
 
-  app.use(['/product', '/category', '/blog', '/authors', '/utility-pages', '/category-blog', '/admin'], express.static(frontendRoot, staticOpts));
+  // Mount only explicit public frontend subdirectories scoped strictly to themselves
+  const publicStaticSubdirs = ['js', '6424266ea05809dff501d86e', 'admin', 'product', 'category', 'blog', 'authors', 'utility-pages', 'category-blog'];
+  for (const subdir of publicStaticSubdirs) {
+    app.use(`/${subdir}`, express.static(path.join(frontendRoot, subdir), staticOpts));
+  }
 
   app.get('/', (req, res) => {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');

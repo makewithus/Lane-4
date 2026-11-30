@@ -4,6 +4,31 @@
  */
 
 (function () {
+  function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  function sanitizeAssetSrc(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return '';
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.toString();
+      } catch (_) {}
+      return '';
+    }
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(trimmed)) return '';
+    return trimmed.replace(/["'<>]/g, '');
+  }
+
   const FREE_SHIPPING_THRESHOLD_PAISE = 199900; // ₹1,999.00
   let activeCart = { items: [], subtotalPaise: 0, totalItemsCount: 0 };
 
@@ -627,18 +652,19 @@
     };
 
     bodyEl.innerHTML = activeCart.items.map(item => {
-      const imgUrl = window.LANE4.resolveAssetUrl ? window.LANE4.resolveAssetUrl(item.imageUrl) : (item.imageUrl || '');
-      const productLink = item.slug ? `${productBase}${item.slug}.html` : '#';
+      const imgUrl = sanitizeAssetSrc(window.LANE4.resolveAssetUrl ? window.LANE4.resolveAssetUrl(item.imageUrl) : (item.imageUrl || ''));
+      const productLink = item.slug ? `${productBase}${encodeURIComponent(item.slug)}.html` : '#';
+      const safeRowId = escapeHtml(item.itemId);
 
       return `
-        <div class="lane4-cart-item-row" data-row-id="${item.itemId}">
-          <a href="${productLink}">
-            <img src="${imgUrl}" alt="${escapeHtml(item.name)}" class="lane4-cart-item-img" />
+        <div class="lane4-cart-item-row" data-row-id="${safeRowId}">
+          <a href="${escapeHtml(productLink)}">
+            <img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(item.name)}" class="lane4-cart-item-img" />
           </a>
           <div class="lane4-cart-item-details">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-              <a href="${productLink}" class="lane4-cart-item-title">${escapeHtml(item.name)}</a>
-              <button type="button" class="lane4-item-del-btn" data-del-id="${item.itemId}" title="Remove item" aria-label="Remove item">
+              <a href="${escapeHtml(productLink)}" class="lane4-cart-item-title">${escapeHtml(item.name)}</a>
+              <button type="button" class="lane4-item-del-btn" data-del-id="${safeRowId}" title="Remove item" aria-label="Remove item">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="3 6 5 6 21 6"></polyline>
                   <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
@@ -648,11 +674,11 @@
             ${item.variantLabel ? `<div class="lane4-cart-item-variant">${escapeHtml(item.variantLabel)}</div>` : ''}
             <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
               <div class="lane4-cart-qty-ctrl">
-                <button type="button" class="lane4-qty-btn lane4-qty-minus" data-qty-item="${item.itemId}" data-target-qty="${item.quantity - 1}">-</button>
-                <span class="lane4-qty-val">${item.quantity}</span>
-                <button type="button" class="lane4-qty-btn lane4-qty-plus" data-qty-item="${item.itemId}" data-target-qty="${item.quantity + 1}">+</button>
+                <button type="button" class="lane4-qty-btn lane4-qty-minus" data-qty-item="${safeRowId}" data-target-qty="${item.quantity - 1}">-</button>
+                <span class="lane4-qty-val">${escapeHtml(item.quantity)}</span>
+                <button type="button" class="lane4-qty-btn lane4-qty-plus" data-qty-item="${safeRowId}" data-target-qty="${item.quantity + 1}">+</button>
               </div>
-              <div class="lane4-cart-item-price">${window.LANE4.formatINR(item.pricePaise * item.quantity)}</div>
+              <div class="lane4-cart-item-price">${escapeHtml(window.LANE4.formatINR(item.pricePaise * item.quantity))}</div>
             </div>
           </div>
         </div>
@@ -1015,17 +1041,19 @@
           const sortedImages = [...rawImages].sort((a, b) => (a.order || 0) - (b.order || 0));
 
           let galleryRowsHtml = '';
+          const safeImgJson = (u) => JSON.stringify({ items: [{ url: u, type: 'image' }], group: 'product-gallery' }).replace(/</g, '\\u003c');
           if (sortedImages.length === 1) {
             let imgUrl = sortedImages[0].url || '';
             if (window.LANE4 && window.LANE4.resolveAssetUrl) imgUrl = window.LANE4.resolveAssetUrl(imgUrl);
-            if (!imgUrl.startsWith('http') && !imgUrl.startsWith('/') && !imgUrl.startsWith('../')) imgUrl = '../' + imgUrl;
+            imgUrl = sanitizeAssetSrc(imgUrl);
+            if (imgUrl && !imgUrl.startsWith('http') && !imgUrl.startsWith('/') && !imgUrl.startsWith('../')) imgUrl = '../' + imgUrl;
             const altText = sortedImages[0].alt || product.name || 'Product Image';
 
             galleryRowsHtml = `
               <div class="image-gallery-row single-image">
-                <a href="${imgUrl}" class="lightbox-link w-inline-block w-lightbox" data-lane4-zoom="${imgUrl}">
-                  <img class="product-img" src="${imgUrl}" alt="${altText}" loading="lazy" />
-                  <script type="application/json" class="w-json">{"items":[{"url":"${imgUrl}","type":"image"}],"group":"product-gallery"}</script>
+                <a href="${escapeHtml(imgUrl || '#')}" class="lightbox-link w-inline-block w-lightbox" data-lane4-zoom="${escapeHtml(imgUrl)}">
+                  <img class="product-img" src="${escapeHtml(imgUrl)}" alt="${escapeHtml(altText)}" loading="lazy" />
+                  <script type="application/json" class="w-json">${safeImgJson(imgUrl)}</script>
                 </a>
               </div>
             `;
@@ -1036,28 +1064,30 @@
 
               let url1 = it1.url || '';
               if (window.LANE4 && window.LANE4.resolveAssetUrl) url1 = window.LANE4.resolveAssetUrl(url1);
-              if (!url1.startsWith('http') && !url1.startsWith('/') && !url1.startsWith('../')) url1 = '../' + url1;
+              url1 = sanitizeAssetSrc(url1);
+              if (url1 && !url1.startsWith('http') && !url1.startsWith('/') && !url1.startsWith('../')) url1 = '../' + url1;
               const alt1 = it1.alt || product.name || 'Product Image';
 
               let col2Html = '';
               if (it2) {
                 let url2 = it2.url || '';
                 if (window.LANE4 && window.LANE4.resolveAssetUrl) url2 = window.LANE4.resolveAssetUrl(url2);
-                if (!url2.startsWith('http') && !url2.startsWith('/') && !url2.startsWith('../')) url2 = '../' + url2;
+                url2 = sanitizeAssetSrc(url2);
+                if (url2 && !url2.startsWith('http') && !url2.startsWith('/') && !url2.startsWith('../')) url2 = '../' + url2;
                 const alt2 = it2.alt || product.name || 'Product Image';
                 col2Html = `
-                  <a href="${url2}" class="lightbox-link w-inline-block w-lightbox" data-lane4-zoom="${url2}">
-                    <img class="product-img" src="${url2}" alt="${alt2}" loading="lazy" />
-                    <script type="application/json" class="w-json">{"items":[{"url":"${url2}","type":"image"}],"group":"product-gallery"}</script>
+                  <a href="${escapeHtml(url2 || '#')}" class="lightbox-link w-inline-block w-lightbox" data-lane4-zoom="${escapeHtml(url2)}">
+                    <img class="product-img" src="${escapeHtml(url2)}" alt="${escapeHtml(alt2)}" loading="lazy" />
+                    <script type="application/json" class="w-json">${safeImgJson(url2)}</script>
                   </a>
                 `;
               }
 
               galleryRowsHtml += `
                 <div class="image-gallery-row">
-                  <a href="${url1}" class="lightbox-link w-inline-block w-lightbox" data-lane4-zoom="${url1}">
-                    <img class="product-img" src="${url1}" alt="${alt1}" loading="lazy" />
-                    <script type="application/json" class="w-json">{"items":[{"url":"${url1}","type":"image"}],"group":"product-gallery"}</script>
+                  <a href="${escapeHtml(url1 || '#')}" class="lightbox-link w-inline-block w-lightbox" data-lane4-zoom="${escapeHtml(url1)}">
+                    <img class="product-img" src="${escapeHtml(url1)}" alt="${escapeHtml(alt1)}" loading="lazy" />
+                    <script type="application/json" class="w-json">${safeImgJson(url1)}</script>
                   </a>
                   ${col2Html}
                 </div>
@@ -1101,8 +1131,8 @@
             variantContainer.style.cssText = 'margin:20px 0 6px;width:100%;';
 
             const optionsHtml = product.variants.map((v, i) => `
-              <option value="${v.variantId}" ${i === 0 ? 'selected' : ''}>
-                ${v.size ? `Size: ${v.size}` : ''}${v.size && v.color ? '  |  ' : ''}${v.color ? `Color: ${v.color}` : ''}${v.stockQuantity <= 3 ? ` (Only ${v.stockQuantity} left)` : ''}
+              <option value="${escapeHtml(v.variantId)}" ${i === 0 ? 'selected' : ''}>
+                ${v.size ? `Size: ${escapeHtml(v.size)}` : ''}${v.size && v.color ? '  |  ' : ''}${v.color ? `Color: ${escapeHtml(v.color)}` : ''}${v.stockQuantity <= 3 ? ` (Only ${escapeHtml(v.stockQuantity)} left)` : ''}
               </option>
             `).join('');
 

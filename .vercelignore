@@ -1,5 +1,6 @@
 # Exclude backend source, tests, database rules, and project config files from static hosting
 backend/
+render.yaml
 tests/
 scripts/
 coverage/

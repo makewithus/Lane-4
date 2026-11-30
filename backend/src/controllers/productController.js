@@ -35,7 +35,8 @@ class ProductController {
 
   async getProductById(req, res, next) {
     try {
-      const product = await productService.getProductById(req.params.id);
+      const allowUnpublished = req.query.preview === '1' && Boolean(req.user && ADMIN_ROLES.includes(req.user.role));
+      const product = await productService.getProductById(req.params.id, allowUnpublished);
       if (!product) {
         return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Product not found' } });
       }

@@ -233,7 +233,7 @@ function wrapBrandedTemplate(title, bodyHtml) {
 
 module.exports = {
   sendMail,
-  isEmailConfigured: () => isConfigured,
+  isEmailConfigured: () => isSmtpConfigured || isResendConfigured,
   wrapBrandedTemplate
 };
 

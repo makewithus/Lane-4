@@ -8,6 +8,7 @@ const { upload } = require('../middleware/uploadMiddleware');
 const { validateRequest } = require('../middleware/validateRequest');
 const { addTrackingValidator, updateOrderStatusValidator } = require('../validators/orderValidators');
 const { approvePaymentValidator, rejectPaymentValidator } = require('../validators/paymentValidators');
+const { createProductValidator, moderateReviewValidator } = require('../validators/productValidators');
 
 // All admin routes require valid authentication & staff role
 router.use(authenticate, requireAdmin);
@@ -33,7 +34,7 @@ router.post('/payments/:id/upload-proof', requirePermission('payments:verify'), 
 
 // Products
 router.get('/products', requirePermission('products:read', 'inventory:read'), adminController.listProducts);
-router.post('/products', requirePermission('products:write'), adminController.createProduct);
+router.post('/products', requirePermission('products:write'), createProductValidator, validateRequest, adminController.createProduct);
 router.patch('/products/:id', requirePermission('products:write'), adminController.updateProduct);
 router.delete('/products/:id', requirePermission('products:delete'), adminController.deleteProduct);
 router.post('/uploads/image', requirePermission('products:write'), upload.single('image'), adminController.uploadProductImage);
@@ -82,7 +83,7 @@ router.patch('/enquiries/:id', requirePermission('enquiries:write'), adminContro
 
 // Reviews
 router.get('/reviews', requirePermission('reviews:read', 'reviews:write'), adminController.listReviews);
-router.patch('/reviews/:id/status', requirePermission('reviews:write'), adminController.moderateReview);
+router.patch('/reviews/:id/status', requirePermission('reviews:write'), moderateReviewValidator, validateRequest, adminController.moderateReview);
 router.delete('/reviews/:id', requirePermission('reviews:write'), adminController.deleteReview);
 
 // Returns

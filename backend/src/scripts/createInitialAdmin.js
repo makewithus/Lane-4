@@ -5,14 +5,18 @@
  * Usage: node src/scripts/createInitialAdmin.js [email] [password]
  */
 
-const crypto = require('crypto');
+const { hashPassword } = require('../utils/passwordHash');
 const { getAuth, getDb } = require('../config/firebaseAdmin');
 const { config } = require('../config/environment');
 
 async function createAdmin() {
   const email = process.argv[2] || config.adminBootstrap.email;
   const password = process.argv[3] || config.adminBootstrap.password;
-  const passwordHash = crypto.createHash('sha256').update(password).digest('hex');
+  if (!email || !password) {
+    console.error('ERROR: Email and password are required.');
+    process.exit(1);
+  }
+  const passwordHash = hashPassword(password);
 
   console.log(`\n--- LANE4 INITIAL ADMIN BOOTSTRAP ---`);
   console.log(`Target Email: ${email}`);

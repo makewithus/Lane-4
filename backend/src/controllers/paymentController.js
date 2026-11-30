@@ -15,6 +15,7 @@ class PaymentController {
     try {
       const customerId = req.user ? req.user.uid : null;
       const { orderId, upiReferenceNumber } = req.body;
+      const orderAccessToken = (req.body && req.body.orderAccessToken) || req.headers['x-order-token'] || '';
 
       if (!req.file) {
         return sendError(res, 'SCREENSHOT_REQUIRED', 'Payment proof screenshot file is required.', null, 400);
@@ -25,7 +26,9 @@ class PaymentController {
         upiReferenceNumber,
         fileBuffer: req.file.buffer,
         mimeType: req.file.mimetype,
-        customerId
+        customerId,
+        customerUser: req.user || null,
+        orderAccessToken
       });
 
       return sendSuccess(res, result, 'Payment proof submitted. Staff will verify shortly.');
@@ -36,17 +39,9 @@ class PaymentController {
 
   async getOrderPaymentStatus(req, res, next) {
     try {
-      const payment = await paymentService.getPaymentByOrderId(req.params.id);
-      if (!payment) {
-        return sendSuccess(res, { status: 'awaiting_payment' });
-      }
-      return sendSuccess(res, {
-        paymentId: payment.paymentId,
-        status: payment.status,
-        upiReferenceNumber: payment.upiReferenceNumber,
-        submissionAttempts: payment.submissionAttempts,
-        verification: payment.verification || {}
-      });
+      const orderAccessToken = (req.headers && req.headers['x-order-token']) || (req.query && req.query.token) || '';
+      const statusData = await paymentService.getPaymentStatusForOrder(req.params.id, req.user || null, orderAccessToken);
+      return sendSuccess(res, statusData);
     } catch (err) {
       next(err);
     }

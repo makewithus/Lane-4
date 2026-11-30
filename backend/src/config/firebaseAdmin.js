@@ -2,6 +2,10 @@ const admin = require('firebase-admin');
 const { config } = require('./environment');
 const { logger } = require('../utils/logger');
 
+function isJestTestRuntime() {
+  return process.env.NODE_ENV === 'test' && Boolean(process.env.JEST_WORKER_ID);
+}
+
 let initialized = false;
 let isConfigured = false;
 let db = null;
@@ -11,11 +15,12 @@ let auth = null;
 const memoryStore = new Map();
 
 class MemoryQuery {
-  constructor(collectionName, filters = [], orderBys = [], limitCount = null) {
+  constructor(collectionName, filters = [], orderBys = [], limitCount = null, startAfterCursor = null) {
     this.collectionName = collectionName;
     this.filters = filters;
     this.orderBys = orderBys;
     this.limitCount = limitCount;
+    this.startAfterCursor = startAfterCursor;
   }
 
   where(field, op, val) {
@@ -23,7 +28,8 @@ class MemoryQuery {
       this.collectionName,
       [...this.filters, { field, op, val }],
       this.orderBys,
-      this.limitCount
+      this.limitCount,
+      this.startAfterCursor
     );
   }
 
@@ -32,7 +38,18 @@ class MemoryQuery {
       this.collectionName,
       this.filters,
       [...this.orderBys, { field, direction }],
-      this.limitCount
+      this.limitCount,
+      this.startAfterCursor
+    );
+  }
+
+  startAfter(cursor) {
+    return new MemoryQuery(
+      this.collectionName,
+      this.filters,
+      this.orderBys,
+      this.limitCount,
+      cursor
     );
   }
 
@@ -41,7 +58,8 @@ class MemoryQuery {
       this.collectionName,
       this.filters,
       this.orderBys,
-      count
+      count,
+      this.startAfterCursor
     );
   }
 
@@ -78,6 +96,22 @@ class MemoryQuery {
       });
     }
 
+    if (this.startAfterCursor !== null && this.startAfterCursor !== undefined) {
+      const cursorId = typeof this.startAfterCursor === 'object' ? this.startAfterCursor.id : String(this.startAfterCursor);
+      const cursorIdx = cursorId ? items.findIndex(it => it.id === cursorId) : -1;
+      if (cursorIdx >= 0) {
+        items = items.slice(cursorIdx + 1);
+      } else if (typeof this.startAfterCursor === 'object' && typeof this.startAfterCursor.data === 'function' && this.orderBys.length > 0) {
+        const cursorData = this.startAfterCursor.data() || {};
+        const primary = this.orderBys[0];
+        const cVal = cursorData[primary.field];
+        items = items.filter(it => {
+          const v = it.data[primary.field];
+          return primary.direction === 'desc' ? v < cVal : v > cVal;
+        });
+      }
+    }
+
     if (this.limitCount !== null) {
       items = items.slice(0, this.limitCount);
     }
@@ -107,6 +141,7 @@ class MemoryDocRef {
     const data = docsMap ? docsMap.get(this.id) : null;
     return {
       id: this.id,
+      ref: this,
       exists: Boolean(data),
       data: () => (data ? { ...data } : undefined)
     };
@@ -264,8 +299,8 @@ const memoryAuth = {
     if (!token || typeof token !== 'string') {
       throw new Error('Decoding Firebase ID token failed');
     }
-    // In memory/test mode, tokens can be mock signed or formatted
-    if (token.startsWith('test_token_')) {
+    // Strictly isolate mock test_token_ support to active Jest test execution
+    if (isJestTestRuntime() && token.startsWith('test_token_')) {
       const raw = token.replace('test_token_', '');
       let decoded = raw;
       try {
@@ -474,6 +509,12 @@ class ResilientQuery {
     return new ResilientQuery(nextLive, nextMem, this.projectId);
   }
 
+  startAfter(...args) {
+    const nextLive = this.liveQuery ? this.liveQuery.startAfter(...args) : null;
+    const nextMem = this.memoryQuery.startAfter(...args);
+    return new ResilientQuery(nextLive, nextMem, this.projectId);
+  }
+
   async get() {
     if (this.liveQuery) {
       try {
@@ -627,13 +668,13 @@ function createResilientAuth(liveAuth, memoryAuth, projectId) {
       if (!token || typeof token !== 'string') {
         throw new Error('Decoding Firebase ID token failed');
       }
-      if (token.startsWith('test_token_')) {
+      if (isJestTestRuntime() && token.startsWith('test_token_')) {
         return memoryAuth.verifyIdToken(token);
       }
       try {
         return await liveAuth.verifyIdToken(token);
       } catch (err) {
-        if (isApiDisabledError(err)) {
+        if (isJestTestRuntime() && isApiDisabledError(err)) {
           warnAuthDisabled(projectId);
           return memoryAuth.verifyIdToken(token);
         }

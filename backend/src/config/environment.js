@@ -49,7 +49,7 @@ const config = {
 
   adminBootstrap: {
     email: process.env.INITIAL_ADMIN_EMAIL || 'admin@lane4swim.in',
-    password: process.env.INITIAL_ADMIN_PASSWORD || 'AdminSecurePass2026!'
+    password: process.env.INITIAL_ADMIN_PASSWORD || (process.env.NODE_ENV === 'production' ? '' : 'AdminSecurePass2026!')
   },
 
   auth: {

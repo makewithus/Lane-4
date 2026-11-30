@@ -478,7 +478,11 @@
         } catch (err) {
           if (failMsg) {
             failMsg.style.display = 'block';
-            failMsg.innerHTML = `<div style="font-weight:700;">${err.message || 'Something went wrong submitting your enquiry.'}</div>`;
+            failMsg.textContent = '';
+            const msgDiv = document.createElement('div');
+            msgDiv.style.fontWeight = '700';
+            msgDiv.textContent = (err && err.message) || 'Something went wrong submitting your enquiry.';
+            failMsg.appendChild(msgDiv);
           } else {
             if (window.showStorefrontToast) {
               window.showStorefrontToast(err.message || 'Submission failed', 'error');

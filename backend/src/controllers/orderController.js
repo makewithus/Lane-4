@@ -37,7 +37,7 @@ class OrderController {
       if (req.user.role === 'admin' || req.user.role === 'super_admin') {
         return sendSuccess(res, []);
       }
-      const orders = await orderService.getMyOrders(req.user.uid, req.user.email);
+      const orders = await orderService.getMyOrders(req.user.uid, req.user.email, Boolean(req.user.emailVerified));
       return sendSuccess(res, orders);
     } catch (err) {
       next(err);

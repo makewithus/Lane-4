@@ -1,10 +1,10 @@
-const crypto = require('crypto');
 const authService = require('../services/authService');
 const { sendSuccess, sendError } = require('../utils/response');
 const { getAuth, getDb } = require('../config/firebaseAdmin');
 const { config } = require('../config/environment');
 const { generateAdminJwt } = require('../utils/adminToken');
 const { generateCustomerJwt } = require('../utils/customerToken');
+const { hashPassword, verifyPassword, sanitizeUserRecord } = require('../utils/passwordHash');
 
 class AuthController {
   async register(req, res, next) {
@@ -62,9 +62,16 @@ class AuthController {
             return sendError(res, 'ACCOUNT_DEACTIVATED', 'Your account has been deactivated. Please contact support.', null, 403);
           }
 
-          const inputHash = crypto.createHash('sha256').update(password).digest('hex');
-          if (userData.passwordHash && userData.passwordHash !== inputHash) {
+          const { valid: passwordValid, needsUpgrade } = verifyPassword(password, userData.passwordHash);
+          if (!passwordValid) {
             return sendError(res, 'INVALID_CREDENTIALS', 'Invalid email address or password. Please try again.', null, 401);
+          }
+
+          // Transparently upgrade legacy unsalted SHA-256 hashes to salted scrypt on login
+          if (needsUpgrade && userDoc.ref && typeof userDoc.ref.update === 'function') {
+            try {
+              await userDoc.ref.update({ passwordHash: hashPassword(password), updatedAt: new Date() });
+            } catch (_) {}
           }
 
           const custToken = generateCustomerJwt({
@@ -93,21 +100,29 @@ class AuthController {
       }
 
       const decoded = await auth.verifyIdToken(idToken);
+      const decodedEmail = (decoded.email || '').toLowerCase().trim();
+      if (!decodedEmail) {
+        return sendError(res, 'INVALID_CREDENTIALS', 'Verified email claim is required on identity token.', null, 401);
+      }
+      if (email && typeof email === 'string' && email.toLowerCase().trim() !== decodedEmail) {
+        return sendError(res, 'INVALID_CREDENTIALS', 'Account email does not match verified identity token.', null, 403);
+      }
+
       let profile = await authService.getCustomerProfile(decoded.uid);
-      if (!profile && db && email) {
-        // Try looking up by email in users collection
-        const existingSnap = await db.collection('users').where('email', '==', email).limit(1).get();
+      if (!profile && db) {
+        // Try looking up strictly by verified token email in users collection
+        const existingSnap = await db.collection('users').where('email', '==', decodedEmail).limit(1).get();
         if (!existingSnap.empty) {
           profile = existingSnap.docs[0].data();
         }
       }
 
-      // If user document does not exist yet in users collection, create it immediately
-      if (!profile && db && email) {
+      // If user document does not exist yet in users collection, create it using verified token claims only
+      if (!profile && db) {
         profile = {
           uid: decoded.uid,
-          email,
-          displayName: decoded.name || decoded.displayName || (email.split('@')[0] ? email.split('@')[0].charAt(0).toUpperCase() + email.split('@')[0].slice(1) : 'Swimmer'),
+          email: decodedEmail,
+          displayName: decoded.name || decoded.displayName || (decodedEmail.split('@')[0] ? decodedEmail.split('@')[0].charAt(0).toUpperCase() + decodedEmail.split('@')[0].slice(1) : 'Swimmer'),
           phoneNumber: decoded.phoneNumber || '',
           emailVerified: Boolean(decoded.email_verified),
           role: 'customer',
@@ -120,8 +135,12 @@ class AuthController {
         await db.collection('users').doc(decoded.uid).set(profile, { merge: true });
       }
 
+      if (profile && (profile.status === 'suspended' || profile.status === 'deactivated')) {
+        return sendError(res, 'ACCOUNT_DEACTIVATED', 'Your account has been deactivated. Please contact support.', null, 403);
+      }
+
       const role = decoded.role || (profile && profile.role) || 'customer';
-      const userEmail = (decoded.email || email || '').toLowerCase().trim();
+      const userEmail = decodedEmail;
       const bootstrapAdmin = (config.adminBootstrap && config.adminBootstrap.email ? config.adminBootstrap.email : 'admin@lane4swim.in').toLowerCase().trim();
 
       // Check if user is an administrator
@@ -144,19 +163,22 @@ class AuthController {
         );
       }
 
+      const isVerifiedEmail = Boolean(decoded.email_verified || (profile && profile.emailVerified));
       const custToken = generateCustomerJwt({
         uid: decoded.uid,
         email: userEmail,
         displayName: (profile && profile.displayName) || decoded.name || '',
-        phoneNumber: decoded.phoneNumber || (profile && profile.phoneNumber) || ''
+        phoneNumber: decoded.phoneNumber || (profile && profile.phoneNumber) || '',
+        emailVerified: isVerifiedEmail
       });
 
       return sendSuccess(res, {
         token: custToken,
         user: {
           uid: decoded.uid,
-          email: decoded.email,
+          email: userEmail,
           displayName: (profile && profile.displayName) || decoded.name || '',
+          emailVerified: isVerifiedEmail,
           role: 'customer'
         }
       }, 'Signed in successfully.');
@@ -172,7 +194,7 @@ class AuthController {
         uid: req.user.uid,
         email: req.user.email,
         role: req.user.role,
-        profile: profile || {}
+        profile: sanitizeUserRecord(profile) || {}
       });
     } catch (err) {
       next(err);
@@ -219,18 +241,22 @@ class AuthController {
           return sendError(res, 'ACCOUNT_DEACTIVATED', 'This administrator account has been deactivated.', null, 403);
         }
 
-        const submittedHash = crypto.createHash('sha256').update(password).digest('hex');
-        const defaultPass = config.adminBootstrap.password || 'AdminSecurePass2026!';
-        const defaultHash = crypto.createHash('sha256').update(defaultPass).digest('hex');
+        const { valid: adminPasswordMatches, needsUpgrade } = verifyPassword(password, data.passwordHash);
+        const defaultPass = process.env.NODE_ENV === 'production'
+          ? ''
+          : ((config.adminBootstrap && config.adminBootstrap.password) || '');
 
-        let passwordMatches = false;
-        if (data.passwordHash) {
-          // Strictly verify against the hashed password stored in the database document
-          passwordMatches = (submittedHash === data.passwordHash);
-        } else if (password === defaultPass || submittedHash === defaultHash) {
-          // Migrate legacy record to store hashed password directly in Firestore
+        let passwordMatches = adminPasswordMatches;
+        if (!data.passwordHash && defaultPass && password === defaultPass) {
+          // Only permit bootstrap migration outside production when legacy record lacks passwordHash
           passwordMatches = true;
-          await adminDoc.ref.update({ passwordHash: submittedHash, updatedAt: new Date() });
+          try {
+            await adminDoc.ref.update({ passwordHash: hashPassword(password), updatedAt: new Date() });
+          } catch (_) {}
+        } else if (passwordMatches && needsUpgrade && adminDoc.ref && typeof adminDoc.ref.update === 'function') {
+          try {
+            await adminDoc.ref.update({ passwordHash: hashPassword(password), updatedAt: new Date() });
+          } catch (_) {}
         }
 
         if (!passwordMatches) {
@@ -277,7 +303,7 @@ class AuthController {
             );
           }
         }
-        adminData = await authService.verifyAdminLogin(decoded.uid);
+        adminData = await authService.verifyAdminLogin(decoded.uid, decoded.email || '');
       } else {
         return sendError(res, 'CREDENTIALS_REQUIRED', 'Administrator credentials required.', null, 400);
       }

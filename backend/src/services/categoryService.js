@@ -11,7 +11,11 @@ function generateCategoryHtmlPage(category) {
     return;
   }
   try {
-    const templatePath = path.resolve(__dirname, '../../../category/training-gear.html');
+    if (!category || !category.slug || !/^[a-z0-9-]+$/i.test(category.slug)) return;
+    const categoryDir = path.resolve(__dirname, '../../../category');
+    const outputPath = path.resolve(categoryDir, `${category.slug}.html`);
+    if (!outputPath.startsWith(categoryDir + path.sep)) return;
+    const templatePath = path.resolve(categoryDir, 'training-gear.html');
     if (!fs.existsSync(templatePath)) return;
     let html = fs.readFileSync(templatePath, 'utf8');
 
@@ -36,7 +40,6 @@ function generateCategoryHtmlPage(category) {
       html = html.replace('</body>', '<script src="../js/lane4-catalog.js"></script>\n</body>');
     }
 
-    const outputPath = path.resolve(__dirname, `../../../category/${category.slug}.html`);
     fs.writeFileSync(outputPath, html, 'utf8');
     logger.info(`Generated category storefront page: category/${category.slug}.html`);
   } catch (err) {

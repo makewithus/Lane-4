@@ -9,7 +9,7 @@ const { submitReviewValidator } = require('../validators');
 // Public endpoints
 router.get('/', productController.listProducts);
 router.get('/:slug', optionalAuthenticate, productController.getProductBySlug);
-router.get('/id/:id', productController.getProductById);
+router.get('/id/:id', optionalAuthenticate, productController.getProductById);
 
 // Product reviews sub-resources
 router.get('/:id/reviews', reviewController.getProductReviews);

@@ -1,10 +1,14 @@
 const crypto = require('crypto');
+const { resolveSecretSet } = require('./jwtSecrets');
 
-const CUSTOMER_JWT_SECRET = process.env.CUSTOMER_JWT_SECRET || 'lane4-customer-signing-key-2026-surge-athletic-secret';
 const DEFAULT_EXPIRY_SECONDS = parseInt(process.env.CUSTOMER_JWT_EXPIRY_SECONDS, 10) || (30 * 24 * 3600); // 30 days default
 
-function getCustomerSecret() {
-  return CUSTOMER_JWT_SECRET;
+function getCustomerSecretSet() {
+  return resolveSecretSet({
+    envKey: 'CUSTOMER_JWT_SECRET',
+    previousEnvKey: 'CUSTOMER_JWT_PREVIOUS_SECRETS',
+    devFallback: 'lane4-customer-signing-key-2026-surge-athletic-secret'
+  });
 }
 
 function base64UrlEncode(str) {
@@ -21,8 +25,18 @@ function base64UrlDecode(str) {
   return Buffer.from(str, 'base64').toString('utf8');
 }
 
+function signData(data, secret) {
+  return crypto
+    .createHmac('sha256', secret)
+    .update(data)
+    .digest('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+}
+
 function generateCustomerJwt(payload, expiresInSeconds = DEFAULT_EXPIRY_SECONDS) {
-  const secret = getCustomerSecret();
+  const { primary } = getCustomerSecretSet();
   const header = { alg: 'HS256', typ: 'JWT' };
   const nowMs = Date.now();
   const now = Math.floor(nowMs / 1000);
@@ -37,14 +51,7 @@ function generateCustomerJwt(payload, expiresInSeconds = DEFAULT_EXPIRY_SECONDS)
   const encodedHeader = base64UrlEncode(JSON.stringify(header));
   const encodedPayload = base64UrlEncode(JSON.stringify(fullPayload));
   const data = `${encodedHeader}.${encodedPayload}`;
-
-  const signature = crypto
-    .createHmac('sha256', secret)
-    .update(data)
-    .digest('base64')
-    .replace(/=/g, '')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_');
+  const signature = signData(data, primary);
 
   return `${data}.${signature}`;
 }
@@ -58,17 +65,13 @@ function verifyCustomerJwt(token) {
   const data = `${encodedHeader}.${encodedPayload}`;
 
   try {
-    const secret = getCustomerSecret();
-    const expectedSignature = crypto
-      .createHmac('sha256', secret)
-      .update(data)
-      .digest('base64')
-      .replace(/=/g, '')
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_');
-
-    if (signature.length !== expectedSignature.length) return null;
-    const isValid = crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSignature));
+    const { verifySecrets } = getCustomerSecretSet();
+    const sigBuf = Buffer.from(signature);
+    const isValid = verifySecrets.some(secret => {
+      const expected = signData(data, secret);
+      const expectedBuf = Buffer.from(expected);
+      return expectedBuf.length === sigBuf.length && crypto.timingSafeEqual(sigBuf, expectedBuf);
+    });
     if (!isValid) return null;
 
     const payload = JSON.parse(base64UrlDecode(encodedPayload));

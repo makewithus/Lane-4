@@ -3,6 +3,7 @@ const { uploadImageBuffer } = require('../config/cloudinary');
 const { sendMail, wrapBrandedTemplate } = require('../config/email');
 const { staffNotificationService } = require('./staffNotificationService');
 const { formatINR } = require('../utils/currency');
+const { authorizeOrderAccess } = require('../utils/orderSecurity');
 const { logger } = require('../utils/logger');
 
 const DEFAULT_PAYMENT_SETTINGS = {
@@ -157,7 +158,7 @@ class PaymentService {
     return this.getPublicPaymentSettings();
   }
 
-  async submitPaymentProof({ orderId, upiReferenceNumber, fileBuffer, mimeType, customerId = null }) {
+  async submitPaymentProof({ orderId, upiReferenceNumber, fileBuffer, mimeType, customerId = null, customerUser = null, orderAccessToken = '' }) {
     const db = getDb();
     if (!db) throw new Error('Database unavailable');
 
@@ -175,6 +176,36 @@ class PaymentService {
     if (!fileBuffer || fileBuffer.length === 0) {
       const err = new Error('Please upload your payment confirmation screenshot.');
       err.statusCode = 400;
+      throw err;
+    }
+
+    // Locate order and strictly verify ownership/orderAccessToken BEFORE UTR checks or Cloudinary upload
+    const orderRef = db.collection('orders').doc(orderId);
+    const orderDoc = await orderRef.get();
+    if (!orderDoc.exists) {
+      const err = new Error(`Order "${orderId}" not found.`);
+      err.statusCode = 404;
+      err.code = 'NOT_FOUND';
+      throw err;
+    }
+
+    const orderData = orderDoc.data();
+    const effectiveUser = customerUser || (customerId ? { uid: customerId, role: 'customer', emailVerified: false } : null);
+    authorizeOrderAccess(orderDoc.id, orderData, effectiveUser, orderAccessToken);
+
+    // Verify order is in an acceptable pre-fulfillment state for payment submission
+    const currentStatus = orderData.status || orderData.orderStatus || '';
+    const allowedProofStatuses = ['pending_payment', 'payment_verification', 'payment_rejected'];
+    if (!allowedProofStatuses.includes(currentStatus)) {
+      const err = new Error(`Cannot submit payment proof when order status is "${currentStatus}".`);
+      err.statusCode = 400;
+      err.code = 'INVALID_ORDER_STATUS';
+      throw err;
+    }
+    if (orderData.paymentStatus === 'verified') {
+      const err = new Error('This order has already been verified and paid.');
+      err.statusCode = 400;
+      err.code = 'ALREADY_VERIFIED';
       throw err;
     }
 
@@ -201,25 +232,6 @@ class PaymentService {
         err.statusCode = 400;
         throw err;
       }
-    }
-
-    // Locate order
-    const orderRef = db.collection('orders').doc(orderId);
-    const orderDoc = await orderRef.get();
-    if (!orderDoc.exists) {
-      throw new Error(`Order "${orderId}" not found.`);
-    }
-
-    const orderData = orderDoc.data();
-
-    // Verify ownership if authenticated
-    if (customerId && orderData.customerId && orderData.customerId !== customerId) {
-      throw new Error('Unauthorized: You cannot submit payment proof for another customer order.');
-    }
-
-    // Verify order is in an acceptable state for payment submission
-    if (orderData.paymentStatus === 'verified') {
-      throw new Error('This order has already been verified and paid.');
     }
 
     // Upload screenshot to Cloudinary
@@ -364,6 +376,38 @@ class PaymentService {
       orderStatus: 'payment_verification',
       upiReferenceNumber: cleanUtr,
       screenshotUrl: uploadResult.secureUrl
+    };
+  }
+
+  async getPaymentStatusForOrder(orderId, callerUser = null, orderAccessToken = '') {
+    const db = getDb();
+    let orderDoc = await db.collection('orders').doc(orderId).get();
+    if (!orderDoc.exists) {
+      const cleanNum = String(orderId || '').trim().replace(/^#/, '');
+      const numSnap = await db.collection('orders').where('orderNumber', '==', cleanNum).limit(1).get();
+      if (!numSnap.empty) {
+        orderDoc = numSnap.docs[0];
+      } else {
+        const err = new Error(`Order "${orderId}" not found.`);
+        err.statusCode = 404;
+        err.code = 'NOT_FOUND';
+        throw err;
+      }
+    }
+
+    const orderData = orderDoc.data();
+    authorizeOrderAccess(orderDoc.id, orderData, callerUser, orderAccessToken);
+
+    const payment = await this.getPaymentByOrderId(orderDoc.id);
+    if (!payment) {
+      return { status: 'awaiting_payment' };
+    }
+    return {
+      paymentId: payment.paymentId,
+      status: payment.status,
+      upiReferenceNumber: payment.upiReferenceNumber,
+      submissionAttempts: payment.submissionAttempts,
+      verification: payment.verification || {}
     };
   }
 
@@ -732,7 +776,7 @@ class PaymentService {
     if (couponCode) {
       try {
         const couponService = require('./couponService');
-        await couponService.revertCouponRedemption(couponCode);
+        await couponService.revertCouponRedemption(couponCode, orderData.customerId, orderData.customerEmail);
       } catch (_) {}
     }
 

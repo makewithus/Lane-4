@@ -8,7 +8,15 @@ const { validateRequest } = require('../middleware/validateRequest');
 router.use(authenticate);
 
 router.get('/profile', customerController.getProfile);
-router.patch('/profile', customerController.updateProfile);
+router.patch(
+  '/profile',
+  [
+    body('displayName').optional({ nullable: true }).isString().trim().isLength({ min: 1, max: 100 }).withMessage('Display name must be between 1 and 100 characters'),
+    body('phoneNumber').optional({ nullable: true }).isString().trim().isLength({ max: 20 }).withMessage('Phone number is too long')
+  ],
+  validateRequest,
+  customerController.updateProfile
+);
 
 router.get('/addresses', customerController.listAddresses);
 router.post(

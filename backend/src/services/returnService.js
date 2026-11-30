@@ -2,7 +2,7 @@ const { getDb } = require('../config/firebaseAdmin');
 const { staffNotificationService } = require('./staffNotificationService');
 
 class ReturnService {
-  async submitReturn({ orderId, items, reason, upiIdForRefund, orderAccessToken = '' }, customer = null) {
+  async submitReturn({ orderId, items, reason, comments = '', upiIdForRefund, orderAccessToken = '' }, customer = null) {
     const db = getDb();
     if (!orderId || !reason || !upiIdForRefund) {
       throw new Error('Order ID, return reason, and UPI ID for refund are required.');
@@ -84,13 +84,125 @@ class ReturnService {
         throw err;
       }
 
-      // Guard against returning orders in cancelled status
+      // Guard against returning orders outside eligible post-delivery & paid statuses
       const currentStatus = freshOrderData.status || freshOrderData.orderStatus;
       if (currentStatus === 'cancelled') {
-        const err = new Error(`Cannot request a return for order in "cancelled" status.`);
+        const err = new Error('Cannot request a return for order in "cancelled" status.');
         err.statusCode = 400;
         err.code = 'INVALID_RETURN_ORDER_STATUS';
         throw err;
+      }
+      if (currentStatus !== 'delivered') {
+        const err = new Error(`Returns can only be requested for delivered orders (current status: "${currentStatus || 'unknown'}").`);
+        err.statusCode = 400;
+        err.code = 'INVALID_RETURN_ORDER_STATUS';
+        throw err;
+      }
+
+      const paidStatuses = ['verified', 'paid', 'captured'];
+      if (!freshOrderData.paymentStatus || !paidStatuses.includes(freshOrderData.paymentStatus)) {
+        const err = new Error('Returns can only be requested for orders with verified payment.');
+        err.statusCode = 400;
+        err.code = 'UNPAID_RETURN_ORDER';
+        throw err;
+      }
+
+      const originalItems = Array.isArray(freshOrderData.items) ? freshOrderData.items : [];
+      if (originalItems.length === 0) {
+        const err = new Error('Order contains no returnable items.');
+        err.statusCode = 400;
+        err.code = 'INVALID_RETURN_ITEMS';
+        throw err;
+      }
+
+      // Build server-authoritative item lookup & maximum returnable quantity map
+      const orderItemEntries = originalItems.map((orig, idx) => ({
+        key: orig.sku ? `sku:${String(orig.sku).trim()}` : `idx:${idx}`,
+        orig,
+        orderedQty: Math.max(1, parseInt(orig.quantity, 10) || 1)
+      }));
+
+      const maxQtyByKey = new Map();
+      const templateByKey = new Map();
+      for (const entry of orderItemEntries) {
+        maxQtyByKey.set(entry.key, (maxQtyByKey.get(entry.key) || 0) + entry.orderedQty);
+        if (!templateByKey.has(entry.key)) {
+          templateByKey.set(entry.key, entry.orig);
+        }
+      }
+
+      let validatedReturnItems = [];
+      if (items === undefined || items === null) {
+        for (const [key, orig] of templateByKey.entries()) {
+          validatedReturnItems.push({
+            ...orig,
+            quantity: maxQtyByKey.get(key)
+          });
+        }
+      } else {
+        if (!Array.isArray(items) || items.length === 0) {
+          const err = new Error('Return items must be a non-empty list when specified.');
+          err.statusCode = 400;
+          err.code = 'INVALID_RETURN_ITEMS';
+          throw err;
+        }
+
+        const requestedQtyByKey = new Map();
+        for (const reqItem of items) {
+          if (!reqItem || typeof reqItem !== 'object') {
+            const err = new Error('Invalid return item entry.');
+            err.statusCode = 400;
+            err.code = 'INVALID_RETURN_ITEMS';
+            throw err;
+          }
+
+          const reqSku = reqItem.sku ? String(reqItem.sku).trim() : '';
+          const reqProdId = reqItem.productId ? String(reqItem.productId).trim() : '';
+          const reqVarId = reqItem.variantId ? String(reqItem.variantId).trim() : '';
+
+          const matchedEntry = orderItemEntries.find((entry) => {
+            const orig = entry.orig;
+            if (reqSku && orig.sku && String(orig.sku).trim() === reqSku) return true;
+            if (!reqSku && reqProdId && orig.productId === reqProdId) {
+              return !reqVarId || orig.variantId === reqVarId;
+            }
+            return false;
+          });
+
+          if (!matchedEntry) {
+            const err = new Error(`Requested return item (${reqSku || reqProdId || 'unknown'}) does not belong to order #${freshOrderData.orderNumber || actualOrderId}.`);
+            err.statusCode = 400;
+            err.code = 'INVALID_RETURN_ITEMS';
+            throw err;
+          }
+
+          const reqQty = Number(reqItem.quantity);
+          if (!Number.isInteger(reqQty) || reqQty < 1) {
+            const err = new Error(`Invalid return quantity for item ${matchedEntry.orig.sku || matchedEntry.orig.name || 'item'}. Must be an integer >= 1.`);
+            err.statusCode = 400;
+            err.code = 'INVALID_RETURN_QUANTITY';
+            throw err;
+          }
+
+          const cumulative = (requestedQtyByKey.get(matchedEntry.key) || 0) + reqQty;
+          const maxAllowed = maxQtyByKey.get(matchedEntry.key) || 0;
+          if (cumulative > maxAllowed) {
+            const err = new Error(`Requested return quantity (${cumulative}) exceeds ordered quantity (${maxAllowed}) for ${matchedEntry.orig.sku || matchedEntry.orig.productId}.`);
+            err.statusCode = 400;
+            err.code = 'INVALID_RETURN_QUANTITY';
+            throw err;
+          }
+
+          requestedQtyByKey.set(matchedEntry.key, cumulative);
+        }
+
+        for (const [key, qty] of requestedQtyByKey.entries()) {
+          const orig = templateByKey.get(key);
+          validatedReturnItems.push({
+            ...orig,
+            quantity: qty
+          });
+        }
       }
 
       returnRecord = {
@@ -100,8 +212,9 @@ class ReturnService {
         orderNumber: freshOrderData.orderNumber || orderId,
         customerId: customer ? customer.uid : (freshOrderData.customerId || null),
         customerEmail: freshOrderData.customerEmail,
-        items: items || freshOrderData.items || [],
+        items: validatedReturnItems,
         reason: reason.trim(),
+        comments: typeof comments === 'string' ? comments.trim().slice(0, 2000) : '',
         customerUpiId: upiIdForRefund.trim(),
         status: 'requested',
         createdAt: now,
@@ -259,8 +372,16 @@ class ReturnService {
 
       for (const item of itemsToRestock) {
         const sku = item.sku;
-        const qty = parseInt(item.quantity, 10) || 1;
-        if (!sku) continue;
+        let qty = parseInt(item.quantity, 10);
+        if (!sku || !Number.isInteger(qty) || qty <= 0) continue;
+        if (orderData && Array.isArray(orderData.items)) {
+          const orderedForSku = orderData.items
+            .filter(o => o.sku === sku)
+            .reduce((sum, o) => sum + (parseInt(o.quantity, 10) || 1), 0);
+          if (orderedForSku > 0) {
+            qty = Math.min(qty, orderedForSku);
+          }
+        }
 
         try {
           // 1. Authoritative inventory document
@@ -344,7 +465,8 @@ class ReturnService {
             } else if (Array.isArray(pData.variants) && pData.variants.length > 0) {
               pUpdates.variants = pData.variants.map((v, i) => i === 0 ? { ...v, stockQuantity: newTotalStock } : v);
             }
-            await pDoc.ref.update(pUpdates);
+            const targetProductRef = pDoc.ref || db.collection('products').doc(pDoc.id);
+            await targetProductRef.update(pUpdates);
           }
         } catch (restockErr) {
           console.error(`Error restocking SKU ${sku} on return approval:`, restockErr);
