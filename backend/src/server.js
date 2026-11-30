@@ -9,8 +9,8 @@ let serverInstance = null;
 
 async function startServer() {
   try {
-    // Run seed check (products, categories, coupons, shipping, bootstrap admin)
-    await seedService.seedAll();
+    // Run seed check disabled on startup so boot never writes to live Firestore
+    // await seedService.seedAll();
 
     const server = app.listen(config.port, () => {
       console.log(`Server is running on port ${config.port}`);
