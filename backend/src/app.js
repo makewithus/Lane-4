@@ -34,7 +34,9 @@ app.use(
         imgSrc: ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com', 'https:'],
         connectSrc: [
           "'self'",
-          'https://lane-4-ecommerce.onrender.com',
+          // Previous Render URL commented out temporarily due to free-tier limit exhaustion:
+          // 'https://lane-4-ecommerce.onrender.com',
+          'https://lane-4-ecommerce-hnnt.onrender.com',
           'https://identitytoolkit.googleapis.com',
           'https://securetoken.googleapis.com',
           'https://res.cloudinary.com'
