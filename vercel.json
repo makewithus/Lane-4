@@ -6,12 +6,12 @@
   "rewrites": [
     { "source": "/vercel.json", "destination": "/_blocked_404_" },
     { "source": "/render.yaml", "destination": "/_blocked_404_" },
-    { "source": "/health", "destination": "https://lane-4-ecommerce-hnnt.onrender.com/health" },
-    { "source": "/api/(.*)", "destination": "https://lane-4-ecommerce-hnnt.onrender.com/api/$1" },
-    { "source": "/api", "destination": "https://lane-4-ecommerce-hnnt.onrender.com/api" },
-    { "source": "/.wf_graphql/(.*)", "destination": "https://lane-4-ecommerce-hnnt.onrender.com/.wf_graphql/$1" },
-    { "source": "/.wf_graphql", "destination": "https://lane-4-ecommerce-hnnt.onrender.com/.wf_graphql" },
-    { "source": "/graphql", "destination": "https://lane-4-ecommerce-hnnt.onrender.com/graphql" },
+    { "source": "/health", "destination": "https://lane-4.onrender.com/health" },
+    { "source": "/api/(.*)", "destination": "https://lane-4.onrender.com/api/$1" },
+    { "source": "/api", "destination": "https://lane-4.onrender.com/api" },
+    { "source": "/.wf_graphql/(.*)", "destination": "https://lane-4.onrender.com/.wf_graphql/$1" },
+    { "source": "/.wf_graphql", "destination": "https://lane-4.onrender.com/.wf_graphql" },
+    { "source": "/graphql", "destination": "https://lane-4.onrender.com/graphql" },
     { "source": "/admin", "destination": "/admin/index.html" },
     { "source": "/admin/", "destination": "/admin/index.html" },
     { "source": "/product/:slug.html", "destination": "/product/detail" },
@@ -32,7 +32,7 @@
         { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()" },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'unsafe-inline'; script-src-attr 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://res.cloudinary.com https:; connect-src 'self' https://lane-4-ecommerce-hnnt.onrender.com https://lane-4-ecommerce.onrender.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://res.cloudinary.com; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'"
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline'; script-src-attr 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://res.cloudinary.com https:; connect-src 'self' https://lane-4.onrender.com https://lane-4-ecommerce-hnnt.onrender.com https://lane-4-ecommerce.onrender.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://res.cloudinary.com; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'"
         }
       ]
     }

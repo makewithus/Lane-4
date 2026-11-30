@@ -34,9 +34,10 @@ app.use(
         imgSrc: ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com', 'https:'],
         connectSrc: [
           "'self'",
-          // Previous Render URL commented out temporarily due to free-tier limit exhaustion:
+          // Previous Render URLs commented out for reference:
           // 'https://lane-4-ecommerce.onrender.com',
-          'https://lane-4-ecommerce-hnnt.onrender.com',
+          // 'https://lane-4-ecommerce-hnnt.onrender.com',
+          'https://lane-4.onrender.com',
           'https://identitytoolkit.googleapis.com',
           'https://securetoken.googleapis.com',
           'https://res.cloudinary.com'
@@ -56,6 +57,7 @@ function isOriginAllowed(origin) {
   if (!origin) return true;
   const normalized = String(origin).trim().replace(/\/+$/, '').toLowerCase();
   const allowedOrigins = new Set([
+    'https://lane-4-nine.vercel.app',
     'https://lane4-phi.vercel.app',
     'https://lane-4-ecommerce.vercel.app',
     'https://www.lane4shop.in',
