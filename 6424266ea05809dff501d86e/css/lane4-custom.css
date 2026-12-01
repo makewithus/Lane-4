@@ -572,7 +572,12 @@ a.footer-link,
 .hero-wrapper .title-h2,
 .hero-wrapper .square-white-button,
 .hch-title .title-h1,
-.hp-text-wrapper .title-h4 {
+.hp-text-wrapper .title-h4,
+.mask .display-big,
+.mask .title-h1,
+.mask .title-h2,
+.mask .title-h4,
+.mask .hp-content {
   animation: lane4ForceReveal 0.35s ease 0.15s forwards;
 }
 
