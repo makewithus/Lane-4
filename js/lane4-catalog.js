@@ -285,7 +285,10 @@
     try {
       const res = await window.lane4ApiRequest('/products');
       if (categoryNotFound) return;
-      const products = (res && res.data && res.data.products) || (Array.isArray(res && res.data) ? res.data : []);
+      if (!res || res.success === false) return;
+      const products = (res.data && Array.isArray(res.data.products) ? res.data.products : null) ||
+        (Array.isArray(res.data) ? res.data : null);
+      if (!Array.isArray(products)) return;
 
       const productMap = new Map();
       products.forEach(p => {
@@ -355,19 +358,14 @@
 
           const p = (slug && productMap.get(slug)) || (name && productMap.get(name));
 
-          // If this is a category grid, remove hardcoded mismatched template products
-          if (isCategoryGrid && (!p || !matchesCat(p))) {
+          // Remove hardcoded static template products not present in Firestore (both category & shop grids)
+          if (!p || p.isPublished === false || p.isDeleted === true || (isCategoryGrid && !matchesCat(p))) {
             item.remove();
             return;
           }
 
           if (p) {
             matchedProductSlugsInGrid.add(p.slug.toLowerCase());
-
-            if (p.isPublished === false || p.isDeleted === true) {
-              item.style.display = 'none';
-              return;
-            }
 
             item.style.display = '';
             item.style.opacity = '1';
@@ -452,9 +450,19 @@
             matchedProductSlugsInGrid.add(p.slug.toLowerCase());
           });
 
-          // Empty state on category pages
-          if (isCategoryGrid && productGrid.children.length === 0) {
-            renderCategoryEmptyState(productGrid, isInSubfolder);
+          // Empty state on category or shop pages when Firestore has 0 matching published products
+          if (productGrid.children.length === 0) {
+            if (isCategoryGrid) {
+              renderCategoryEmptyState(productGrid, isInSubfolder);
+            } else {
+              const emptyEl = document.createElement('div');
+              emptyEl.style.cssText = 'text-align:center;padding:48px 20px;grid-column:1/-1;color:#525252;font-size:14px;width:100%;border:1px solid #e5e5e5;background:#fafafa;border-radius:0px;';
+              emptyEl.innerHTML = `
+                <p style="font-weight:500;font-size:16px;color:#111111;margin-bottom:8px;letter-spacing:0.2px;">No products available yet</p>
+                <p style="margin:0;color:#64748b;">New swimming gear is being added soon. Please check back shortly.</p>
+              `;
+              productGrid.appendChild(emptyEl);
+            }
           }
         }
 
@@ -469,11 +477,13 @@
     }
   }
 
-  // Real-time category dropdown & category pill bar update
+  // Real-time category dropdown, category pill bar & footer categories sync
   async function hydrateCategories() {
     const dropdownList = document.querySelector('.dropdown-list .collection-list-wrapper .w-dyn-items');
     const categoryBarList = document.querySelector('.collection-list-categories.w-dyn-items');
-    if (!dropdownList && !categoryBarList) return;
+    const hasFooterCategories = Array.from(document.querySelectorAll('.footer-content .link-column .paragraph-14px.white'))
+      .some(el => el.textContent.trim().toLowerCase() === 'categories');
+    if (!dropdownList && !categoryBarList && !hasFooterCategories) return;
 
     const catPrefix = getCategoryPrefix();
     const isCatPath = /\/category\//i.test(window.location.pathname);
@@ -482,79 +492,42 @@
     const catMatch = window.location.pathname.match(/\/category\/([a-zA-Z0-9_-]+)(?:\.html?)?/i);
     const activeSlug = (catMatch && catMatch[1] !== 'detail' && catMatch[1] !== 'index') ? catMatch[1] : queryCatSlug;
 
-    function collectExistingSlugs(container) {
-      const slugs = new Set();
-      if (!container) return slugs;
-      container.querySelectorAll('a[href]').forEach(link => {
-        const href = link.getAttribute('href') || '';
-        const slugParam = href.match(/[?&]slug=([a-zA-Z0-9-]+)/);
-        if (slugParam) {
-          slugs.add(slugParam[1].toLowerCase());
-          return;
-        }
-        const m = href.match(/(?:^|\/)([a-zA-Z0-9-]+)(?:\.html)?$/);
-        if (m && m[1] !== 'detail' && m[1] !== 'shop') {
-          slugs.add(m[1].toLowerCase());
-        }
-      });
-      return slugs;
-    }
-
     try {
       const res = await window.lane4ApiRequest('/categories');
-      const categories = (res && res.data) || [];
-      if (!categories.length) return;
+      if (!res || res.success === false || !Array.isArray(res.data)) return;
+      const categories = res.data;
 
       if (dropdownList) {
-        const existingDropdownSlugs = collectExistingSlugs(dropdownList);
-        categories.forEach(cat => {
-          const slugKey = (cat.slug || '').toLowerCase();
-          if (!slugKey || existingDropdownSlugs.has(slugKey)) return;
-          const itemEl = document.createElement('div');
-          itemEl.setAttribute('role', 'listitem');
-          itemEl.className = 'w-dyn-item';
-          itemEl.innerHTML = `
-            <a href="${buildCategoryHref(cat.slug, catPrefix)}" class="shop-dropdown w-inline-block">
-              <p class="paragraph-14px">${escapeHtml(cat.name)}</p>
-            </a>
-          `;
-          dropdownList.appendChild(itemEl);
-          existingDropdownSlugs.add(slugKey);
-        });
-      }
-
-      function hrefMatchesSlug(linkEl, slugKey) {
-        const href = (linkEl.getAttribute('href') || '').toLowerCase();
-        const slugParam = href.match(/[?&]slug=([a-z0-9_-]+)/i);
-        if (slugParam) return slugParam[1].toLowerCase() === slugKey;
-        const m = href.match(/(?:^|\/)([a-z0-9_-]+)(?:\.html)?$/i);
-        return Boolean(m && m[1].toLowerCase() === slugKey);
+        dropdownList.innerHTML = '';
+        if (!categories.length) {
+          const emptyDrop = document.createElement('div');
+          emptyDrop.setAttribute('role', 'listitem');
+          emptyDrop.className = 'w-dyn-item';
+          emptyDrop.innerHTML = `<div class="shop-dropdown w-inline-block"><p class="paragraph-14px" style="color:#64748b;">No categories available</p></div>`;
+          dropdownList.appendChild(emptyDrop);
+        } else {
+          categories.forEach(cat => {
+            const slugKey = (cat.slug || '').toLowerCase();
+            if (!slugKey) return;
+            const itemEl = document.createElement('div');
+            itemEl.setAttribute('role', 'listitem');
+            itemEl.className = 'w-dyn-item';
+            itemEl.innerHTML = `
+              <a href="${buildCategoryHref(cat.slug, catPrefix)}" class="shop-dropdown w-inline-block">
+                <p class="paragraph-14px">${escapeHtml(cat.name)}</p>
+              </a>
+            `;
+            dropdownList.appendChild(itemEl);
+          });
+        }
       }
 
       if (categoryBarList) {
-        if (activeSlug) {
-          const activeKey = activeSlug.toLowerCase();
-          categoryBarList.querySelectorAll('a.w--current').forEach(a => {
-            if (!hrefMatchesSlug(a, activeKey)) {
-              a.classList.remove('w--current');
-            }
-          });
-        }
-        const existingBarSlugs = collectExistingSlugs(categoryBarList);
+        categoryBarList.innerHTML = '';
         categories.forEach(cat => {
           const slugKey = (cat.slug || '').toLowerCase();
           if (!slugKey) return;
           const isCurrent = activeSlug && activeSlug.toLowerCase() === slugKey;
-          if (existingBarSlugs.has(slugKey)) {
-            if (isCurrent) {
-              categoryBarList.querySelectorAll('a[href]').forEach(a => {
-                if (hrefMatchesSlug(a, slugKey)) {
-                  a.classList.add('w--current');
-                }
-              });
-            }
-            return;
-          }
           const itemEl = document.createElement('div');
           itemEl.setAttribute('role', 'listitem');
           itemEl.className = 'w-dyn-item';
@@ -562,9 +535,21 @@
             <a href="${buildCategoryHref(cat.slug, catPrefix)}" class="categories-link w-inline-block${isCurrent ? ' w--current' : ''}"><p>${escapeHtml(cat.name)}</p></a>
           `;
           categoryBarList.appendChild(itemEl);
-          existingBarSlugs.add(slugKey);
         });
       }
+
+      // Keep footer Categories column synced with live Firestore categories
+      document.querySelectorAll('.footer-content .link-column').forEach(col => {
+        const heading = col.querySelector('.paragraph-14px.white');
+        if (heading && heading.textContent.trim().toLowerCase() === 'categories') {
+          const linksWrap = col.querySelector('.links');
+          if (linksWrap) {
+            linksWrap.innerHTML = categories.map(cat =>
+              `<a href="${buildCategoryHref(cat.slug, catPrefix)}" class="footer-link">${escapeHtml(cat.name)}</a>`
+            ).join('');
+          }
+        }
+      });
     } catch (e) {
       console.warn('Could not hydrate categories:', e);
     }

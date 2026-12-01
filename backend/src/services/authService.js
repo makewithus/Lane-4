@@ -27,14 +27,20 @@ class AuthService {
     }
 
     // Prevent administrator accounts from being registered as customer storefront accounts
-    const bootstrapAdmin = 'admin@lane4swim.in';
+    const bootstrapAdmin = (config.adminBootstrap && config.adminBootstrap.email ? config.adminBootstrap.email : 'admin@lane4swim.in').toLowerCase().trim();
     if (cleanEmail === bootstrapAdmin || cleanEmail.startsWith('admin_') || cleanEmail.startsWith('admin@')) {
-      throw new Error('Administrator accounts cannot be registered as customer accounts.');
+      const err = new Error('Administrator accounts cannot be registered as customer accounts.');
+      err.statusCode = 403;
+      err.code = 'ADMIN_ACCESS_RESTRICTED';
+      throw err;
     }
     if (db) {
       const adminSnap = await db.collection('adminUsers').where('email', '==', cleanEmail).limit(1).get();
       if (!adminSnap.empty) {
-        throw new Error('Administrator accounts cannot be registered as customer accounts.');
+        const err = new Error('Administrator accounts cannot be registered as customer accounts.');
+        err.statusCode = 403;
+        err.code = 'ADMIN_ACCESS_RESTRICTED';
+        throw err;
       }
     }
 
@@ -50,7 +56,22 @@ class AuthService {
       });
     } catch (err) {
       if (err.code === 'auth/email-already-exists') {
-        throw new Error('An account with this email address already exists.');
+        const conflictErr = new Error('An account with this email address already exists. Please sign in instead.');
+        conflictErr.statusCode = 409;
+        conflictErr.code = 'EMAIL_ALREADY_EXISTS';
+        throw conflictErr;
+      }
+      if (err.code === 'auth/invalid-password') {
+        const badPassErr = new Error('Password must be at least 6 characters long.');
+        badPassErr.statusCode = 400;
+        badPassErr.code = 'INVALID_PASSWORD';
+        throw badPassErr;
+      }
+      if (err.code === 'auth/invalid-email') {
+        const badEmailErr = new Error('Please provide a valid email address.');
+        badEmailErr.statusCode = 400;
+        badEmailErr.code = 'INVALID_EMAIL';
+        throw badEmailErr;
       }
       throw err;
     }
@@ -83,7 +104,7 @@ class AuthService {
     await db.collection('users').doc(userRecord.uid).set(userProfile);
 
     // 3. Send welcome email and verification email
-    sendMail({
+    Promise.resolve(sendMail({
       to: cleanEmail,
       subject: 'Welcome to The Lane4 Performance Store!',
       templateName: 'welcome',
@@ -95,7 +116,7 @@ class AuthService {
           <p>You can now save your delivery addresses, track your orders in real time, and enjoy seamless shopping across all your devices.</p>
         `
       )
-    });
+    })).catch(() => {});
 
     // Generate initial email verification token
     try {

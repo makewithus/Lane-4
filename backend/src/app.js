@@ -119,8 +119,8 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
-// Root health check endpoint (supports uptime bots pinging /health or /ping directly)
-app.get(['/health', '/ping'], (req, res) => {
+// Root health check endpoint (supports uptime bots pinging /health, /heath, or /ping directly)
+app.get(['/health', '/heath', '/ping'], (req, res) => {
   const envStatus = checkEnvironmentStatus();
   return sendSuccess(res, {
     status: 'healthy',

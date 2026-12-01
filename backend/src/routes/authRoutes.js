@@ -33,7 +33,7 @@ router.post(
   '/forgot-password',
   authLimiter,
   [
-    body('email').isEmail().withMessage('Please enter a valid email address').normalizeEmail()
+    body('email').isEmail().withMessage('Please enter a valid email address').normalizeEmail({ gmail_remove_dots: false })
   ],
   validateRequest,
   authController.forgotPassword

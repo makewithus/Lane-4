@@ -1,0 +1,21 @@
+name: Render Backend Keep-Alive
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Render Health Endpoint
+        run: |
+          status=$(curl -sS -o /tmp/health.json -w "%{http_code}" --max-time 90 "https://lane-4.onrender.com/health")
+          echo "HTTP Status: $status"
+          cat /tmp/health.json
+          echo ""
+          if [ "$status" != "200" ]; then
+            exit 1
+          fi
+

@@ -1,7 +1,7 @@
 const { body } = require('express-validator');
 
 const registerValidator = [
-  body('email').isEmail().normalizeEmail().withMessage('Valid email address is required'),
+  body('email').isEmail().normalizeEmail({ gmail_remove_dots: false }).withMessage('Valid email address is required'),
   body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters long'),
   body('displayName').trim().notEmpty().withMessage('Full name is required')
 ];

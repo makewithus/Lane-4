@@ -50,13 +50,21 @@ class AuthController {
             );
           }
 
-          const userSnap = await db.collection('users').where('email', '==', cleanEmail).limit(1).get();
+          let userSnap = await db.collection('users').where('email', '==', cleanEmail).limit(1).get();
+          if (userSnap.empty && cleanEmail.endsWith('@gmail.com')) {
+            const [localPart, domainPart] = cleanEmail.split('@');
+            const dotlessEmail = `${localPart.replace(/\./g, '')}@${domainPart}`;
+            if (dotlessEmail !== cleanEmail) {
+              userSnap = await db.collection('users').where('email', '==', dotlessEmail).limit(1).get();
+            }
+          }
           if (userSnap.empty) {
             return sendError(res, 'USER_NOT_FOUND', 'No customer account found with this email. Please create an account.', null, 401);
           }
 
           const userDoc = userSnap.docs[0];
           const userData = userDoc.data();
+          const storedEmail = (userData.email || cleanEmail).toLowerCase().trim();
 
           if (userData.status === 'suspended' || userData.status === 'deactivated') {
             return sendError(res, 'ACCOUNT_DEACTIVATED', 'Your account has been deactivated. Please contact support.', null, 403);
@@ -76,7 +84,7 @@ class AuthController {
 
           const custToken = generateCustomerJwt({
             uid: userDoc.id,
-            email: cleanEmail,
+            email: storedEmail,
             displayName: userData.displayName || '',
             phoneNumber: userData.phoneNumber || '',
             emailVerified: Boolean(userData.emailVerified)
@@ -85,7 +93,7 @@ class AuthController {
             token: custToken,
             user: {
               uid: userDoc.id,
-              email: cleanEmail,
+              email: storedEmail,
               displayName: userData.displayName || '',
               phoneNumber: userData.phoneNumber || '',
               emailVerified: Boolean(userData.emailVerified),
