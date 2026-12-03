@@ -596,8 +596,8 @@
           <div style="margin-bottom:14px;">
             <label style="display:block;font-size:11px;font-weight: 500;color:#555555;text-transform:uppercase;letter-spacing:0.8px;">Store UPI ID (VPA)</label>
             <div style="display:flex;align-items:center;gap:8px;margin-top:6px;">
-              <code style="background:#fafafa;border:1px solid #e5e5e5;padding:9px 12px;border-radius:0px;font-size:13.5px;font-weight:500;color:#111111;flex:1;">${escapeHtml(upiId)}</code>
-              <button type="button" id="lane4-copy-upi-btn" style="background:#000000;color:#ffffff;border:1px solid #000000;padding:9px 16px;border-radius:0px;font-size:11px;font-weight:500;letter-spacing:0.8px;text-transform:uppercase;cursor:pointer;">COPY</button>
+              <code style="background:#fafafa;border:1px solid #e5e5e5;padding:9px 12px;border-radius:0px;font-size:13.5px;font-weight:500;color:#111111;flex:1;min-width:0;overflow-wrap:anywhere;">${escapeHtml(upiId)}</code>
+              <button type="button" id="lane4-copy-upi-btn" style="background:#000000;color:#ffffff;border:1px solid #000000;padding:9px 16px;border-radius:0px;font-size:11px;font-weight:500;letter-spacing:0.8px;text-transform:uppercase;cursor:pointer;flex-shrink:0;">COPY</button>
             </div>
             <div style="font-size:12px;color:#666666;margin-top:5px;">Account Name: <strong style="color:#111111;font-weight:500;">${escapeHtml(upiName)}</strong></div>
           </div>
@@ -993,6 +993,14 @@
       }
       if (!screenshot) {
         errors.push({ el: fileInput, name: 'Payment Screenshot', msg: 'Please upload your payment confirmation screenshot before placing order.' });
+      } else {
+        const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+        const extAllowed = /\.(jpe?g|png|webp)$/i.test(screenshot.name || '');
+        if ((screenshot.type && !allowedMimes.includes(screenshot.type.toLowerCase())) || (!screenshot.type && !extAllowed)) {
+          errors.push({ el: fileInput, name: 'Payment Screenshot', msg: 'Please upload a JPEG, PNG, or WEBP image screenshot (HEIC/PDF is not supported).' });
+        } else if (screenshot.size > 5 * 1024 * 1024) {
+          errors.push({ el: fileInput, name: 'Payment Screenshot', msg: 'Payment screenshot exceeds 5 MB. Please upload a smaller image.' });
+        }
       }
 
       if (errors.length > 0) {
@@ -1222,7 +1230,7 @@
 
         <!-- Order Details Card -->
         <div style="background:#ffffff;border:1px solid #eeeeee;border-radius:0px;padding:22px;text-align:left;margin-bottom:22px;font-size:13.5px;line-height:1.7;">
-          <div style="display:flex;justify-content:space-between;border-bottom:1px solid #eeeeee;padding-bottom:10px;margin-bottom:12px;">
+          <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;border-bottom:1px solid #eeeeee;padding-bottom:10px;margin-bottom:12px;">
             <div><span style="color:#777777;">Order Number:</span> <strong style="color:#111111;">#${safeOrderRef}</strong></div>
             <div><span style="color:#777777;">Total Paid:</span> <strong style="font-size:15px;color:#111111;">${escapeHtml(order.pricing ? order.pricing.finalPayableFormatted : '')}</strong></div>
           </div>

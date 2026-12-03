@@ -7,7 +7,10 @@ const fileFilter = (req, file, cb) => {
   if (ALLOWED_MIME_TYPES.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(new Error(`INVALID_FILE_TYPE: Only JPEG, PNG, and WEBP images are allowed.`));
+    const err = new Error('Only JPEG, PNG, and WEBP images are allowed.');
+    err.statusCode = 400;
+    err.code = 'INVALID_FILE_TYPE';
+    cb(err);
   }
 };
 
