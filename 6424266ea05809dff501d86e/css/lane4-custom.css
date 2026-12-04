@@ -2,7 +2,7 @@
 
 /* Brand & system font family consistency across all elements */
 body, button, input, select, textarea {
-  font-family: 'Generalsans', 'General Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-family: 'Generalsans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -1605,6 +1605,7 @@ a.footer-link,
   cursor: pointer;
   align-items: center;
   gap: 5px;
+  transition: opacity 0.4s ease;
 }
 
 .lane4-nav-brands-btn .lane4-nav-caret {
@@ -1612,8 +1613,18 @@ a.footer-link,
   color: #000000;
 }
 
+.lane4-nav-brands-btn:hover {
+  opacity: 0.5;
+}
+
 .lane4-nav-brands-btn.is-open {
-  opacity: 0.65;
+  opacity: 1;
+}
+
+.lane4-nav-brands-btn.is-open .text-block {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 1px;
 }
 
 .lane4-nav-brands-btn.is-open .lane4-nav-caret {
@@ -1624,7 +1635,7 @@ a.footer-link,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 6px;
   background: transparent;
   border: 0;
   border-right: 1px solid rgba(0, 0, 0, 0.16);
@@ -1633,12 +1644,13 @@ a.footer-link,
   min-height: 28px;
   color: #000000;
   cursor: pointer;
-  font-size: 13.5px;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 14px;
   font-weight: 400;
   letter-spacing: 0.3px;
   text-transform: uppercase;
   margin-right: 6px;
-  transition: opacity 0.35s ease;
+  transition: opacity 0.4s ease;
 }
 
 .lane4-nav-search-btn:hover,
@@ -1717,32 +1729,36 @@ a.footer-link,
 }
 
 .lane4-bp-eyebrow {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 1.4px;
-  text-transform: uppercase;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
   color: #000000;
 }
 
 .lane4-bp-sub {
-  font-size: 12.5px;
-  color: #71717a;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0.2px;
+  color: #888888;
 }
 
 .lane4-bp-all-link {
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.7px;
-  text-transform: uppercase;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0.3px;
   color: #000000;
   text-decoration: none;
   border-bottom: 1px solid #000000;
   padding-bottom: 1px;
   flex-shrink: 0;
+  transition: opacity 0.3s ease;
 }
 
 .lane4-bp-all-link:hover {
-  opacity: 0.65;
+  opacity: 0.55;
 }
 
 .lane4-bp-grid {
@@ -1773,15 +1789,16 @@ a.footer-link,
 
 .lane4-brand-badge {
   position: absolute;
-  top: 7px;
-  right: 7px;
-  font-size: 8.5px;
-  font-weight: 600;
-  letter-spacing: 0.9px;
-  text-transform: uppercase;
-  padding: 2px 5px;
-  background: #000000;
-  color: #ffffff;
+  top: 8px;
+  right: 8px;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.2px;
+  padding: 2px 6px;
+  background: #ffffff;
+  color: #000000;
+  border: 1px solid #d4d4d8;
   border-radius: 2px;
   line-height: 1.2;
 }
@@ -1808,11 +1825,11 @@ a.footer-link,
 }
 
 .lane4-brand-name {
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.9px;
-  text-transform: uppercase;
-  color: #52525b;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0.2px;
+  color: #2c2c2c;
 }
 
 .lane4-bp-card:hover .lane4-brand-name {
@@ -1941,11 +1958,12 @@ a.footer-link,
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 15px;
-  font-weight: 600;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 16px;
+  font-weight: 500;
   color: #ffffff;
   margin-bottom: 14px;
-  letter-spacing: 0.1px;
+  letter-spacing: 0.2px;
 }
 
 .lane4-so-trend-icon {
@@ -1955,9 +1973,10 @@ a.footer-link,
 }
 
 .lane4-so-subhead {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 1.2px;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.5px;
   text-transform: uppercase;
   color: rgba(255, 255, 255, 0.56);
   margin-bottom: 12px;
@@ -2026,12 +2045,12 @@ a.footer-link,
 }
 
 .lane4-so-pill-tag {
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
-  padding: 2px 6px;
-  border-radius: 999px;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+  padding: 2px 7px;
+  border-radius: 2px;
   background: #ffffff;
   color: #000000;
 }
@@ -2094,8 +2113,9 @@ a.footer-link,
 }
 
 .lane4-so-prod-price {
-  font-size: 13.5px;
-  font-weight: 600;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 14px;
+  font-weight: 500;
   color: #ffffff;
   flex-shrink: 0;
 }
@@ -2114,11 +2134,11 @@ a.footer-link,
   text-align: center;
   background: #ffffff;
   color: #000000;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.7px;
-  text-transform: uppercase;
+  border-radius: 4px;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.3px;
   text-decoration: none;
   transition: opacity 0.16s ease;
 }
@@ -2253,10 +2273,10 @@ body.lane4-drawer-locked {
 }
 
 .lane4-drawer-head-title {
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 1.4px;
-  text-transform: uppercase;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
   color: #000000;
 }
 
@@ -2268,8 +2288,9 @@ body.lane4-drawer-locked {
   border: 0;
   background: transparent;
   color: #000000;
-  font-size: 13px;
-  font-weight: 600;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 14px;
+  font-weight: 400;
   cursor: pointer;
 }
 
@@ -2306,11 +2327,12 @@ body.lane4-drawer-locked {
   background: #ffffff;
   border: 0;
   border-bottom: 1px solid #f1f5f9;
-  color: #111111;
+  color: #000000;
   text-decoration: none;
-  font-size: 13.5px;
-  font-weight: 500;
-  letter-spacing: 0.4px;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0.3px;
   text-align: left;
   cursor: pointer;
   box-sizing: border-box;
@@ -2322,7 +2344,7 @@ body.lane4-drawer-locked {
 }
 
 .lane4-drawer-item--trigger {
-  font-weight: 600;
+  font-weight: 500;
   background: #fafafa;
 }
 
@@ -2333,11 +2355,12 @@ body.lane4-drawer-locked {
 }
 
 .lane4-drawer-pill {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.8px;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.4px;
   font-variant-numeric: tabular-nums;
-  padding: 2px 6px;
+  padding: 1px 6px;
   background: transparent;
   color: #000000;
   border: 1px solid #000000;
@@ -2347,7 +2370,7 @@ body.lane4-drawer-locked {
 .lane4-drawer-item--sale {
   background: #09090b;
   color: #ffffff;
-  font-weight: 600;
+  font-weight: 500;
   border-bottom-color: #27272a;
 }
 
@@ -2365,11 +2388,11 @@ body.lane4-drawer-locked {
 
 .lane4-drawer-section-label {
   padding: 14px 18px 8px;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 1.2px;
-  text-transform: uppercase;
-  color: #71717a;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.5px;
+  color: #888888;
   background: #fafafa;
   border-bottom: 1px solid #f1f5f9;
 }
@@ -2421,11 +2444,11 @@ body.lane4-drawer-locked {
 }
 
 .lane4-drawer-brands-label {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 1.1px;
-  text-transform: uppercase;
-  color: #71717a;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.4px;
+  color: #888888;
   margin: 4px 0 10px;
 }
 
@@ -2467,7 +2490,7 @@ body.lane4-drawer-locked {
 }
 
 .lane4-db-card .lane4-brand-name {
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .lane4-drawer-alpha-list {
@@ -2495,22 +2518,24 @@ body.lane4-drawer-locked {
 }
 
 .lane4-sfb-pill {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.4px;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
   color: #000000;
 }
 
 .lane4-sfb-count {
-  font-size: 12px;
-  color: #71717a;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 13px;
+  color: #888888;
 }
 
 .lane4-sfb-clear {
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.6px;
-  text-transform: uppercase;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0.2px;
   color: #000000;
   text-decoration: none;
   border-bottom: 1px solid #000000;
@@ -2546,17 +2571,19 @@ body.lane4-drawer-locked {
 
 .lane4-fe-title {
   margin: 0 0 8px;
-  font-size: 18px;
-  font-weight: 600;
-  color: #111111;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 20px;
+  font-weight: 500;
+  color: #000000;
 }
 
 .lane4-fe-desc {
   margin: 0 auto 20px;
   max-width: 460px;
+  font-family: 'Generalsans', sans-serif;
   font-size: 14px;
   line-height: 1.55;
-  color: #64748b;
+  color: #888888;
 }
 
 .lane4-fe-actions {
@@ -2572,12 +2599,12 @@ body.lane4-drawer-locked {
   justify-content: center;
   min-height: 40px;
   padding: 10px 20px;
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.7px;
-  text-transform: uppercase;
+  font-family: 'Generalsans', sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0.3px;
   text-decoration: none;
-  border-radius: 4px;
+  border-radius: 5px;
 }
 
 .lane4-fe-btn--primary {

@@ -264,7 +264,7 @@
       desktopBrandsPanel.innerHTML = `
         <div class="lane4-bp-header">
           <div class="lane4-bp-title-group">
-            <span class="lane4-bp-eyebrow">SHOP BY BRAND</span>
+            <span class="lane4-bp-eyebrow">Shop by Brand</span>
             <span class="lane4-bp-sub">Competition swim brands curated for Indian swimmers</span>
           </div>
           <a href="${resolvePath('shop.html')}" class="lane4-bp-all-link">Explore Full Store &rarr;</a>
@@ -337,7 +337,7 @@
       if (currentSearch && searchInput) {
         searchInput.value = currentSearch;
       }
-    } catch (_) {}
+    } catch (_) { }
 
     // 6. Mobile Slide-Out Sidebar Drawer (Main Menu + Brands Grid View)
     let drawerBackdrop = document.getElementById('lane4-mobile-drawer-backdrop');
@@ -443,7 +443,7 @@
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
                 <span>Back</span>
               </button>
-              <span class="lane4-drawer-head-title">BRANDS</span>
+              <span class="lane4-drawer-head-title">Brands</span>
               <button type="button" class="lane4-drawer-close" aria-label="Close menu">&times;</button>
             </div>
             <div class="lane4-drawer-body lane4-drawer-body--brands">
@@ -663,14 +663,14 @@
           <div class="lane4-so-subhead">Products (${matchedProducts.length})</div>
           <div class="lane4-so-product-list">
             ${shownProducts.map(p => {
-              const rawImg = (p.images && p.images[0] && (p.images[0].secureUrl || p.images[0].url)) ||
-                '6424266ea05809dff501d86e/lane4-6dbhNuWa5oI-640x640.jpg';
-              const thumb = resolveLogoUrl(rawImg);
-              const activePrice = (p.salePricePaise && p.salePricePaise > 0 && p.salePricePaise < (p.regularPricePaise || 0))
-                ? p.salePricePaise
-                : (p.regularPricePaise || p.salePricePaise || 0);
-              const catText = p.categoryName || p.category || '';
-              return `
+        const rawImg = (p.images && p.images[0] && (p.images[0].secureUrl || p.images[0].url)) ||
+          '6424266ea05809dff501d86e/lane4-6dbhNuWa5oI-640x640.jpg';
+        const thumb = resolveLogoUrl(rawImg);
+        const activePrice = (p.salePricePaise && p.salePricePaise > 0 && p.salePricePaise < (p.regularPricePaise || 0))
+          ? p.salePricePaise
+          : (p.regularPricePaise || p.salePricePaise || 0);
+        const catText = p.categoryName || p.category || '';
+        return `
                 <a href="${buildProductHref(p.slug)}" class="lane4-so-product-row">
                   <img src="${escapeHtml(thumb)}" alt="${escapeHtml(p.name)}" class="lane4-so-thumb" />
                   <span class="lane4-so-meta">
@@ -680,7 +680,7 @@
                   <span class="lane4-so-prod-price">${formatInrShort(activePrice)}</span>
                 </a>
               `;
-            }).join('')}
+      }).join('')}
           </div>
         </div>
       ` : '';
