@@ -104,10 +104,24 @@
     }, { passive: true });
   }
 
+  function ensureNavModule() {
+    if (window.__LANE4_NAV_INITIALIZED__ || document.querySelector('script[src*="lane4-nav.js"]')) return;
+    try {
+      const s = document.createElement('script');
+      s.src = window.LANE4.resolveAssetUrl('js/lane4-nav.js?v=1.2');
+      s.defer = true;
+      document.head.appendChild(s);
+    } catch (_) {}
+  }
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initLinkPrefetcher);
+    document.addEventListener('DOMContentLoaded', function () {
+      initLinkPrefetcher();
+      ensureNavModule();
+    });
   } else {
     initLinkPrefetcher();
+    ensureNavModule();
   }
 })();
 

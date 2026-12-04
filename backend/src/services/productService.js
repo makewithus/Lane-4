@@ -546,12 +546,30 @@ class ProductService {
       return p;
     });
 
+    // Brand filter in-memory if requested (matches explicit brand field or product title/slug)
+    if (filters.brand) {
+      const cleanBrand = String(filters.brand).toLowerCase().trim().replace(/[^a-z0-9]+/g, ' ');
+      const brandSlug = cleanBrand.replace(/\s+/g, '-');
+      products = products.filter(p => {
+        const pBrand = String(p.brand || '').toLowerCase().trim();
+        return (
+          (pBrand && (pBrand === cleanBrand || pBrand.replace(/[^a-z0-9]+/g, '-') === brandSlug)) ||
+          (p.name && p.name.toLowerCase().includes(cleanBrand)) ||
+          (p.slug && p.slug.toLowerCase().includes(brandSlug))
+        );
+      });
+    }
+
     // Search filter in-memory if requested
     if (filters.search) {
       const s = filters.search.toLowerCase().trim();
       products = products.filter(p =>
         (p.name && p.name.toLowerCase().includes(s)) ||
+        (p.shortDescription && p.shortDescription.toLowerCase().includes(s)) ||
         (p.description && p.description.toLowerCase().includes(s)) ||
+        (p.brand && p.brand.toLowerCase().includes(s)) ||
+        (p.category && p.category.toLowerCase().includes(s)) ||
+        (p.categorySlug && p.categorySlug.toLowerCase().includes(s)) ||
         (p.sku && p.sku.toLowerCase().includes(s))
       );
     }

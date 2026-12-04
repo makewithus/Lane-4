@@ -5,9 +5,11 @@ const { ADMIN_ROLES } = require('../constants/roles');
 class ProductController {
   async listProducts(req, res, next) {
     try {
-      const { category, featured, search, sort, page, limit } = req.query;
+      const { category, subcategory, brand, featured, search, sort, page, limit } = req.query;
       const result = await productService.listProducts({
         categorySlug: category,
+        subcategorySlug: subcategory,
+        brand,
         featured,
         search,
         sort,

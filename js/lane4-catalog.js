@@ -4,6 +4,18 @@
  */
 
 (function () {
+  const STOREFRONT_BRANDS = [
+    { slug: 'arena', name: 'Arena', keyword: 'arena', logo: '6424266ea05809dff501d86e/brands/arena.png' },
+    { slug: 'speedo', name: 'Speedo', keyword: 'speedo', logo: '6424266ea05809dff501d86e/brands/speedo.png' },
+    { slug: 'tyr', name: 'TYR', keyword: 'tyr', logo: '6424266ea05809dff501d86e/brands/tyr.png' },
+    { slug: 'mad-wave', name: 'Mad Wave', keyword: 'mad wave', logo: '6424266ea05809dff501d86e/brands/mad-wave.png' },
+    { slug: 'finis', name: 'FINIS', keyword: 'finis', logo: '6424266ea05809dff501d86e/brands/finis.png' },
+    { slug: 'surge', name: 'SURGE', keyword: 'surge', logo: '6424266ea05809dff501d86e/brands/surge.png' }
+  ];
+
+  window.LANE4 = window.LANE4 || {};
+  window.LANE4.BRANDS = STOREFRONT_BRANDS;
+
   const STATIC_CATEGORY_SLUGS = new Set([
     'accessories',
     'fins-and-flippers',
@@ -218,14 +230,102 @@
     productGrid.appendChild(emptyEl);
   }
 
+  function renderShopFilterBanner(brandInfo, rawBrand, rawSearch, count, isInSubfolder) {
+    const heroShop = document.querySelector('.hero-shop');
+    if (!heroShop) return;
+    const shopHref = window.location.protocol !== 'file:' ? '/shop.html' : (isInSubfolder ? '../shop.html' : 'shop.html');
+
+    const titleEl = heroShop.querySelector('.display-big, h1');
+    const descEl = heroShop.querySelector('.hs-text-wrapper .paragraph-16px, .hs-inner .paragraph-16px');
+    const breadcrumbCurrent = heroShop.querySelector('.breadcrumbs a.w--current div, .breadcrumbs a:last-child div');
+    const brandName = brandInfo ? brandInfo.name : humanizeSlug(rawBrand);
+
+    if (brandInfo || rawBrand) {
+      if (titleEl) titleEl.textContent = brandName;
+      if (descEl) {
+        descEl.textContent = count > 0
+          ? `Explore ${count} ${brandName} performance product${count === 1 ? '' : 's'} with PAN India delivery.`
+          : `Curated ${brandName} swimming gear at The Lane4 Performance Store.`;
+      }
+      if (breadcrumbCurrent) breadcrumbCurrent.textContent = `Brands / ${brandName}`;
+      document.title = `${brandName} | Brands | The Lane4 Performance Store`;
+    } else if (rawSearch) {
+      if (titleEl) titleEl.textContent = 'Search Results';
+      if (descEl) {
+        descEl.textContent = count > 0
+          ? `Found ${count} product${count === 1 ? '' : 's'} matching "${rawSearch}".`
+          : `No products found matching "${rawSearch}".`;
+      }
+      if (breadcrumbCurrent) breadcrumbCurrent.textContent = `Search: ${rawSearch}`;
+      document.title = `Search: ${rawSearch} | The Lane4 Performance Store`;
+    }
+
+    heroShop.querySelectorAll('.hs-content, .filtering, .title-h1, .display-big').forEach(el => {
+      el.style.opacity = '1';
+      el.style.transform = 'none';
+    });
+
+    const existingBar = document.getElementById('lane4-active-filter-bar');
+    if (existingBar) existingBar.remove();
+
+    const bar = document.createElement('div');
+    bar.id = 'lane4-active-filter-bar';
+    bar.className = 'lane4-shop-filter-bar';
+    const labelText = (brandInfo || rawBrand) ? `Brand: ${brandName}` : `Search: "${rawSearch}"`;
+    bar.innerHTML = `
+      <div class="lane4-sfb-left">
+        <span class="lane4-sfb-pill">${escapeHtml(labelText)}</span>
+        <span class="lane4-sfb-count">${count} product${count === 1 ? '' : 's'}</span>
+      </div>
+      <a href="${shopHref}" class="lane4-sfb-clear">Clear filter &times;</a>
+    `;
+    const filterHost = heroShop.querySelector('.filtering') || heroShop;
+    filterHost.insertAdjacentElement('afterend', bar);
+  }
+
+  function renderShopFilteredEmptyState(productGrid, brandInfo, rawBrand, rawSearch, isInSubfolder) {
+    const shopHref = window.location.protocol !== 'file:' ? '/shop.html' : (isInSubfolder ? '../shop.html' : 'shop.html');
+    const surgeHref = `${shopHref}?brand=surge`;
+    const emptyEl = document.createElement('div');
+    emptyEl.className = 'lane4-filtered-empty';
+
+    if (brandInfo || rawBrand) {
+      const brandName = brandInfo ? brandInfo.name : humanizeSlug(rawBrand);
+      const logoSrc = brandInfo && window.LANE4 && window.LANE4.resolveAssetUrl
+        ? window.LANE4.resolveAssetUrl(brandInfo.logo)
+        : (brandInfo ? brandInfo.logo : '');
+      emptyEl.innerHTML = `
+        ${logoSrc ? `<div class="lane4-fe-logo-wrap"><img src="${escapeHtml(logoSrc)}" alt="${escapeHtml(brandName)}" /></div>` : ''}
+        <p class="lane4-fe-title">${escapeHtml(brandName)} collection coming soon</p>
+        <p class="lane4-fe-desc">We're onboarding ${escapeHtml(brandName)} gear for PAN India delivery. Browse our full in-stock catalog or explore SURGE launch offers below.</p>
+        <div class="lane4-fe-actions">
+          <a href="${shopHref}" class="lane4-fe-btn lane4-fe-btn--primary">View All Products</a>
+          <a href="${surgeHref}" class="lane4-fe-btn lane4-fe-btn--secondary">Shop SURGE Gear</a>
+        </div>
+      `;
+    } else {
+      emptyEl.innerHTML = `
+        <p class="lane4-fe-title">No products matching "${escapeHtml(rawSearch)}"</p>
+        <p class="lane4-fe-desc">Try searching for goggles, racing caps, or combos — or browse our complete store collection.</p>
+        <div class="lane4-fe-actions">
+          <a href="${shopHref}" class="lane4-fe-btn lane4-fe-btn--primary">Clear Search &amp; View All</a>
+        </div>
+      `;
+    }
+    productGrid.appendChild(emptyEl);
+  }
+
   async function hydrateCatalog() {
     const isInSubfolder = /\/(product|category|blog|authors|utility-pages|category-blog)\//i.test(window.location.pathname);
     const subCatMatch = window.location.pathname.match(/\/category\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_-]+)(?:\.html?)?/i);
     const catMatch = window.location.pathname.match(/\/category\/([a-zA-Z0-9_-]+)(?:\.html?)?/i);
     const isCategoryPage = /\/category\//i.test(window.location.pathname);
+    const isShopPage = !isCategoryPage && /\/shop(?:\.html?)?$/i.test(window.location.pathname);
     const searchParams = new URLSearchParams(window.location.search);
     const queryCatSlug = isCategoryPage ? searchParams.get('slug') : (searchParams.get('category') || null);
     const querySubSlug = isCategoryPage ? searchParams.get('sub') : null;
+    const rawBrand = !isCategoryPage && searchParams.get('brand') ? searchParams.get('brand').trim() : '';
+    const rawSearch = !isCategoryPage && searchParams.get('search') ? searchParams.get('search').trim() : '';
     const docSlug = document.documentElement.getAttribute('data-wf-item-slug');
 
     const rawSingleCat = (catMatch && catMatch[1] !== 'detail' && catMatch[1] !== 'index') ? catMatch[1] : null;
@@ -279,7 +379,7 @@
             if (ctaSec) ctaSec.style.display = 'none';
           }
         });
-      } catch (_) {}
+      } catch (_) { }
     }
 
     try {
@@ -325,6 +425,42 @@
         return false;
       }
 
+      const normalizedBrandParam = rawBrand ? normalizeSlugStr(rawBrand) : '';
+      const activeBrandInfo = normalizedBrandParam
+        ? STOREFRONT_BRANDS.find(b => b.slug === normalizedBrandParam) || null
+        : null;
+      const lowerSearchTerm = rawSearch ? rawSearch.toLowerCase() : '';
+
+      function matchesShopFilters(p) {
+        if (normalizedBrandParam) {
+          const cleanPBrand = normalizeSlugStr(p.brand);
+          const brandKw = activeBrandInfo ? activeBrandInfo.keyword : rawBrand.toLowerCase();
+          const nameHit = p.name && p.name.toLowerCase().includes(brandKw);
+          const slugHit = p.slug && normalizeSlugStr(p.slug).includes(normalizedBrandParam);
+          if (!(cleanPBrand === normalizedBrandParam || nameHit || slugHit)) {
+            return false;
+          }
+        }
+        if (lowerSearchTerm) {
+          const hay = [
+            p.name,
+            p.shortDescription,
+            p.description,
+            p.brand,
+            p.categoryName || p.category,
+            p.categorySlug,
+            p.sku
+          ].filter(Boolean).join(' ').toLowerCase();
+          if (!hay.includes(lowerSearchTerm)) return false;
+        }
+        return true;
+      }
+
+      if (isShopPage && (normalizedBrandParam || lowerSearchTerm)) {
+        const filteredShopProducts = products.filter(p => p.isPublished !== false && !p.isDeleted && matchesShopFilters(p));
+        renderShopFilterBanner(activeBrandInfo, rawBrand, rawSearch, filteredShopProducts.length, isInSubfolder);
+      }
+
       // If on a category page, ensure "Discover other products" section exists when other products are available
       if (currentCatSlug) {
         ensureDiscoverSectionOnCategoryPage();
@@ -358,8 +494,8 @@
 
           const p = (slug && productMap.get(slug)) || (name && productMap.get(name));
 
-          // Remove hardcoded static template products not present in Firestore (both category & shop grids)
-          if (!p || p.isPublished === false || p.isDeleted === true || (isCategoryGrid && !matchesCat(p))) {
+          // Remove hardcoded static template products not present in Firestore or filtered out by active shop/category query
+          if (!p || p.isPublished === false || p.isDeleted === true || (isCategoryGrid && !matchesCat(p)) || (!isCategoryGrid && !isDiscoverOtherGrid && !matchesShopFilters(p))) {
             item.remove();
             return;
           }
@@ -414,7 +550,7 @@
         if (!isDiscoverOtherGrid) {
           const eligibleProducts = isCategoryGrid
             ? products.filter(p => p.isPublished !== false && !p.isDeleted && matchesCat(p))
-            : products.filter(p => p.isPublished !== false && !p.isDeleted);
+            : products.filter(p => p.isPublished !== false && !p.isDeleted && matchesShopFilters(p));
 
           eligibleProducts.forEach(p => {
             if (matchedProductSlugsInGrid.has(p.slug.toLowerCase())) return;
@@ -454,6 +590,8 @@
           if (productGrid.children.length === 0) {
             if (isCategoryGrid) {
               renderCategoryEmptyState(productGrid, isInSubfolder);
+            } else if (normalizedBrandParam || lowerSearchTerm) {
+              renderShopFilteredEmptyState(productGrid, activeBrandInfo, rawBrand, rawSearch, isInSubfolder);
             } else {
               const emptyEl = document.createElement('div');
               emptyEl.style.cssText = 'text-align:center;padding:48px 20px;grid-column:1/-1;color:#525252;font-size:14px;width:100%;border:1px solid #e5e5e5;background:#fafafa;border-radius:0px;';
