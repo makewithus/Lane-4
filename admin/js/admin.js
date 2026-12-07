@@ -927,7 +927,7 @@ var formatDateString = window.formatDateString || formatDateTime;
     }
     if (type === 'settings') {
       return `
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(360px, 1fr));gap:24px;animation:adminPulse 1.2s ease-in-out infinite;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 340px), 1fr));gap:24px;animation:adminPulse 1.2s ease-in-out infinite;">
           <div class="card" style="height:380px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:0px;"></div>
           <div class="card" style="height:380px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:0px;"></div>
         </div>
@@ -953,6 +953,90 @@ var formatDateString = window.formatDateString || formatDateTime;
   // --- MODAL & TOAST HELPERS ---
   let activeModalResolver = null;
 
+  function enhanceAdminModalSelects(modalRoot) {
+    if (!modalRoot) return;
+    const closeAllMenus = (exceptWrap = null) => {
+      modalRoot.querySelectorAll('.l4-select-wrap.is-open').forEach(w => {
+        if (w !== exceptWrap) w.classList.remove('is-open');
+      });
+    };
+
+    modalRoot.querySelectorAll('select.form-select').forEach(selectEl => {
+      if (selectEl.dataset.l4Enhanced === '1') return;
+      selectEl.dataset.l4Enhanced = '1';
+
+      const wrap = document.createElement('div');
+      wrap.className = 'l4-select-wrap';
+      if (selectEl.style.display === 'none') wrap.style.display = 'none';
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'l4-select-btn';
+      btn.innerHTML = `<span class="l4-select-label"></span><svg class="l4-select-caret" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
+
+      const menu = document.createElement('div');
+      menu.className = 'l4-select-menu';
+      menu.setAttribute('role', 'listbox');
+
+      selectEl.parentNode.insertBefore(wrap, selectEl);
+      wrap.appendChild(selectEl);
+      selectEl.classList.add('l4-select-native');
+      selectEl.tabIndex = -1;
+      wrap.appendChild(btn);
+      wrap.appendChild(menu);
+
+      function syncFromSelect() {
+        wrap.style.display = selectEl.style.display === 'none' ? 'none' : '';
+        const options = Array.from(selectEl.options);
+        const selOpt = options[selectEl.selectedIndex] || options[0];
+        const labelSpan = btn.querySelector('.l4-select-label');
+        if (labelSpan) labelSpan.textContent = selOpt ? selOpt.textContent : '';
+
+        menu.innerHTML = options.map((opt, i) => {
+          const isSel = i === selectEl.selectedIndex;
+          const isNew = opt.value === '__new__';
+          return `<button type="button" class="l4-select-opt${isSel ? ' is-selected' : ''}${isNew ? ' is-action' : ''}" data-val="${escapeHtml(opt.value)}">${escapeHtml(opt.textContent)}</button>`;
+        }).join('');
+
+        menu.querySelectorAll('.l4-select-opt').forEach(optBtn => {
+          optBtn.onclick = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const val = optBtn.getAttribute('data-val') || '';
+            selectEl.value = val;
+            wrap.classList.remove('is-open');
+            syncFromSelect();
+            selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+          };
+        });
+      }
+
+      btn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const willOpen = !wrap.classList.contains('is-open');
+        closeAllMenus(wrap);
+        wrap.classList.toggle('is-open', willOpen);
+      };
+
+      selectEl.addEventListener('change', syncFromSelect);
+
+      if (typeof MutationObserver !== 'undefined') {
+        const obs = new MutationObserver(() => syncFromSelect());
+        obs.observe(selectEl, { childList: true, attributes: true, attributeFilter: ['style'] });
+      }
+
+      syncFromSelect();
+    });
+
+    if (!modalRoot._l4SelectCloseBound) {
+      modalRoot._l4SelectCloseBound = true;
+      modalRoot.addEventListener('click', (e) => {
+        if (!e.target.closest('.l4-select-wrap')) closeAllMenus(null);
+      });
+    }
+  }
+
   function showModal(title, bodyHtml) {
     const modal = document.getElementById('admin-modal');
     const modalBody = document.getElementById('admin-modal-body');
@@ -970,6 +1054,7 @@ var formatDateString = window.formatDateString || formatDateTime;
       </div>
       <div>${bodyHtml}</div>
     `;
+    enhanceAdminModalSelects(modalBody);
     modal.style.display = 'flex';
     document.body.classList.add('modal-open');
     document.documentElement.classList.add('modal-open');
@@ -3334,6 +3419,205 @@ var formatDateString = window.formatDateString || formatDateTime;
     }
   }
 
+  function bindSubcategoryDropdown({ catSelectEl, subSelectEl, hiddenInputEl, customWrapEl, customInputEl, cancelCustomBtn, categoriesList }) {
+    if (!catSelectEl || !subSelectEl || !hiddenInputEl) return;
+
+    function normalizeSub(val) {
+      return String(val || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    }
+
+    function collectSubcategories(catSlug) {
+      const target = String(catSlug || '').trim().toLowerCase();
+      const map = new Map();
+      const catObj = (categoriesList || []).find(c => String(c.slug || '').trim().toLowerCase() === target);
+      if (catObj && Array.isArray(catObj.subcategories)) {
+        catObj.subcategories.forEach(s => {
+          const name = (typeof s === 'string' ? s : (s && s.name)) || '';
+          const clean = name.trim();
+          if (clean && !map.has(clean.toLowerCase())) {
+            map.set(clean.toLowerCase(), clean);
+          }
+        });
+      }
+      (window.currentProducts || []).forEach(prod => {
+        const pCat = String(prod.categorySlug || prod.category || '').trim().toLowerCase();
+        if (pCat === target && prod.subcategory) {
+          const clean = String(prod.subcategory).trim();
+          if (clean && !map.has(clean.toLowerCase())) {
+            map.set(clean.toLowerCase(), clean);
+          }
+        }
+      });
+      return Array.from(map.values());
+    }
+
+    function setCustomMode(enabled) {
+      if (!customWrapEl || !customInputEl) return;
+      subSelectEl.style.display = enabled ? 'none' : '';
+      customWrapEl.style.display = enabled ? 'flex' : 'none';
+      if (enabled) {
+        customInputEl.focus();
+      }
+    }
+
+    function populateDropdown(preserveExisting = true) {
+      const options = collectSubcategories(catSelectEl.value);
+      const currentVal = preserveExisting ? hiddenInputEl.value.trim() : '';
+      const normCurrent = normalizeSub(currentVal);
+
+      if (currentVal && !options.some(o => o.toLowerCase() === currentVal.toLowerCase() || normalizeSub(o) === normCurrent)) {
+        options.unshift(currentVal);
+      }
+
+      const matchedOption = options.find(o => o.toLowerCase() === currentVal.toLowerCase() || (normCurrent && normalizeSub(o) === normCurrent)) || '';
+      hiddenInputEl.value = matchedOption;
+
+      subSelectEl.innerHTML = [
+        '<option value="">-- No Subcategory --</option>',
+        ...options.map(opt => `<option value="${escapeHtml(opt)}" ${opt === matchedOption ? 'selected' : ''}>${escapeHtml(opt)}</option>`),
+        '<option value="__new__">+ Type new subcategory...</option>'
+      ].join('');
+
+      setCustomMode(false);
+    }
+
+    subSelectEl.addEventListener('change', () => {
+      if (subSelectEl.value === '__new__') {
+        if (customInputEl) customInputEl.value = '';
+        hiddenInputEl.value = '';
+        setCustomMode(true);
+      } else {
+        hiddenInputEl.value = subSelectEl.value;
+        setCustomMode(false);
+      }
+    });
+
+    if (customInputEl) {
+      customInputEl.addEventListener('input', () => {
+        hiddenInputEl.value = customInputEl.value.trim();
+      });
+    }
+
+    if (cancelCustomBtn) {
+      cancelCustomBtn.onclick = () => {
+        if (customInputEl) customInputEl.value = '';
+        hiddenInputEl.value = '';
+        subSelectEl.value = '';
+        setCustomMode(false);
+      };
+    }
+
+    catSelectEl.addEventListener('change', () => populateDropdown(false));
+    populateDropdown(true);
+  }
+
+  function renderAdminGalleryRows({ listEl, countEl, noticeEl, images, onChange, emptyText, coverToastMsg }) {
+    if (!listEl) return;
+
+    if (countEl) {
+      countEl.textContent = `${images.length} Photo${images.length === 1 ? '' : 's'}`;
+      countEl.style.background = images.length > 0 ? '#111111' : '#dc2626';
+    }
+
+    if (noticeEl) {
+      if (images.length === 0) {
+        noticeEl.style.cssText = 'font-size:12px;color:#b91c1c;font-weight:600;margin-bottom:12px;background:#fef2f2;border:1px solid #fecaca;padding:9px 12px;line-height:1.4;';
+        noticeEl.innerHTML = '<strong>Photo Required:</strong> Upload at least one product image below. Photo <strong>#1</strong> will be used as the Primary Cover.';
+      } else {
+        noticeEl.style.cssText = 'font-size:12px;color:#475569;font-weight:500;margin-bottom:12px;background:#ffffff;border:1px solid #e2e8f0;padding:8px 12px;line-height:1.45;';
+        noticeEl.innerHTML = '<strong>Primary Cover (#1)</strong> displays on shop cards and as the main product hero. Reorder photos with arrows or click <strong>Set Cover</strong>.';
+      }
+    }
+
+    if (images.length === 0) {
+      listEl.innerHTML = `
+        <div style="text-align:center;padding:18px;background:#ffffff;border:1px dashed #cbd5e1;color:#64748b;font-size:12px;">
+          ${escapeHtml(emptyText || 'No photos in gallery yet. Select photos below to add.')}
+        </div>
+      `;
+      return;
+    }
+
+    listEl.innerHTML = images.map((img, idx) => {
+      const isFirst = idx === 0;
+      const isLast = idx === images.length - 1;
+      const resolvedSrc = resolveAdminAsset(img.url);
+
+      return `
+        <div class="l4-gallery-row${isFirst ? ' is-primary' : ''}">
+          <img src="${resolvedSrc}" alt="Gallery ${idx + 1}" class="l4-gallery-thumb" onerror="this.onerror=null;this.src='${resolveAdminAsset('6424266ea05809dff501d86e/lane4-6dbhNuWa5oI-640x640.jpg')}';" />
+          <div class="l4-gallery-meta">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:5px;min-width:0;">
+              ${isFirst
+                ? '<span style="font-size:10px;font-weight:700;letter-spacing:0.6px;background:#111111;color:#ffffff;padding:2px 8px;white-space:nowrap;">#1 PRIMARY COVER</span>'
+                : `<span style="font-size:10.5px;font-weight:700;background:#f1f5f9;color:#475569;padding:2px 7px;border:1px solid #cbd5e1;white-space:nowrap;">#${idx + 1}</span>`
+              }
+              <span style="font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${escapeHtml(img.url)}">${escapeHtml(img.url)}</span>
+            </div>
+            <input type="text" class="form-input admin-gallery-alt" data-idx="${idx}" value="${escapeHtml(img.alt || '')}" placeholder="Alt text / caption" style="font-size:12px;padding:5px 9px;height:30px;width:100%;box-sizing:border-box;" />
+          </div>
+          <div class="l4-gallery-actions">
+            <button type="button" class="btn btn-outline admin-gallery-up" data-idx="${idx}" ${isFirst ? 'disabled' : ''} style="width:30px;height:30px;padding:0;justify-content:center;font-size:12px;${isFirst ? 'opacity:0.35;cursor:not-allowed;' : 'cursor:pointer;'}" title="Move Earlier">↑</button>
+            <button type="button" class="btn btn-outline admin-gallery-down" data-idx="${idx}" ${isLast ? 'disabled' : ''} style="width:30px;height:30px;padding:0;justify-content:center;font-size:12px;${isLast ? 'opacity:0.35;cursor:not-allowed;' : 'cursor:pointer;'}" title="Move Later">↓</button>
+            ${!isFirst ? `<button type="button" class="btn btn-outline admin-gallery-cover" data-idx="${idx}" style="height:30px;padding:0 10px;font-size:11px;font-weight:600;color:#111111;border-color:#cbd5e1;background:#ffffff;cursor:pointer;white-space:nowrap;" title="Make Primary Cover">Set Cover</button>` : ''}
+            <button type="button" class="btn btn-outline admin-gallery-remove" data-idx="${idx}" style="width:30px;height:30px;padding:0;justify-content:center;font-size:13px;color:#64748b;border-color:#e2e8f0;background:#ffffff;cursor:pointer;" title="Remove photo" onmouseover="this.style.color='#dc2626';this.style.borderColor='#fecaca';this.style.background='#fef2f2';" onmouseout="this.style.color='#64748b';this.style.borderColor='#e2e8f0';this.style.background='#ffffff';">✕</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('.admin-gallery-up').forEach(btn => {
+      btn.onclick = () => {
+        const idx = parseInt(btn.getAttribute('data-idx'), 10);
+        if (idx > 0) {
+          const temp = images[idx];
+          images[idx] = images[idx - 1];
+          images[idx - 1] = temp;
+          onChange();
+        }
+      };
+    });
+
+    listEl.querySelectorAll('.admin-gallery-down').forEach(btn => {
+      btn.onclick = () => {
+        const idx = parseInt(btn.getAttribute('data-idx'), 10);
+        if (idx < images.length - 1) {
+          const temp = images[idx];
+          images[idx] = images[idx + 1];
+          images[idx + 1] = temp;
+          onChange();
+        }
+      };
+    });
+
+    listEl.querySelectorAll('.admin-gallery-cover').forEach(btn => {
+      btn.onclick = () => {
+        const idx = parseInt(btn.getAttribute('data-idx'), 10);
+        if (idx > 0) {
+          const item = images.splice(idx, 1)[0];
+          images.unshift(item);
+          onChange();
+          showToast(coverToastMsg || 'Set as primary cover photo', 'info');
+        }
+      };
+    });
+
+    listEl.querySelectorAll('.admin-gallery-remove').forEach(btn => {
+      btn.onclick = () => {
+        const idx = parseInt(btn.getAttribute('data-idx'), 10);
+        images.splice(idx, 1);
+        onChange();
+      };
+    });
+
+    listEl.querySelectorAll('.admin-gallery-alt').forEach(input => {
+      input.onchange = () => {
+        const idx = parseInt(input.getAttribute('data-idx'), 10);
+        if (images[idx]) images[idx].alt = input.value.trim();
+      };
+    });
+  }
+
   window.openEditProductModal = async function (productId) {
     const p = (window.currentProducts || []).find(it => it.id === productId || it._id === productId);
     if (!p) {
@@ -3341,10 +3625,12 @@ var formatDateString = window.formatDateString || formatDateTime;
       return;
     }
 
+    let adminCategoriesList = [];
     let catOptions = '<option value="training-gear">Training Gear</option><option value="goggles">Goggles</option><option value="racing-caps">Racing Caps</option><option value="swimwear">Swimwear</option><option value="accessories">Accessories</option>';
     try {
       const res = await window.lane4ApiRequest('/admin/categories');
       if (res && res.data && res.data.length > 0) {
+        adminCategoriesList = res.data;
         catOptions = res.data.map(c => `<option value="${c.slug}" ${(c.slug === p.category || c.slug === p.categorySlug) ? 'selected' : ''}>${c.name}</option>`).join('');
       }
     } catch (e) {}
@@ -3377,17 +3663,18 @@ var formatDateString = window.formatDateString || formatDateTime;
       <form id="form-edit-product">
         <div style="background:#f8fafc;padding:12px 14px;border-radius:0px;border:1px solid #e2e8f0;margin-bottom:16px;display:flex;align-items:center;gap:12px;">
           ${firstImg ? `<img id="edit-prod-header-thumb" src="${resolveAdminAsset(firstImg)}" style="width:48px;height:48px;border-radius:0px;object-fit:cover;border:1px solid #cbd5e1;" onerror="this.onerror=null;this.style.display='none';" />` : `<div style="width:48px;height:48px;border-radius:0px;background:#e2e8f0;display:flex;align-items:center;justify-content:center;font-size:20px;">📦</div>`}
-          <div>
+          <div style="min-width:0;">
             <div style="font-weight:800;font-size:14px;color:#111111;">${escapeHtml(p.name)}</div>
-            <div style="font-size:12px;color:#64748b;">SKU: <code>${escapeHtml(p.sku || '—')}</code> &bull; Slug: <code>${escapeHtml(p.slug || '')}</code></div>
+            <div style="font-size:12px;color:#64748b;overflow-wrap:anywhere;word-break:break-word;">SKU: <code>${escapeHtml(p.sku || '—')}</code> &bull; Slug: <code>${escapeHtml(p.slug || '')}</code></div>
           </div>
         </div>
 
+        <div class="form-group">
+          <label class="form-label">Product Title *</label>
+          <input type="text" id="edit-prod-name" class="form-input" value="${escapeHtml(p.name)}" required />
+        </div>
+
         <div class="form-row">
-          <div class="form-group" style="flex:2;">
-            <label class="form-label">Product Title *</label>
-            <input type="text" id="edit-prod-name" class="form-input" value="${escapeHtml(p.name)}" required />
-          </div>
           <div class="form-group" style="flex:1;">
             <label class="form-label">Category *</label>
             <select id="edit-prod-cat" class="form-select">
@@ -3396,7 +3683,12 @@ var formatDateString = window.formatDateString || formatDateTime;
           </div>
           <div class="form-group" style="flex:1;">
             <label class="form-label">Subcategory (Optional)</label>
-            <input type="text" id="edit-prod-subcat" class="form-input" value="${escapeHtml(p.subcategory || '')}" placeholder="e.g. Paddles" />
+            <select id="edit-prod-subcat-select" class="form-select"></select>
+            <input type="hidden" id="edit-prod-subcat" value="${escapeHtml(p.subcategory || '')}" />
+            <div id="edit-prod-subcat-custom-wrap" style="display:none;gap:6px;align-items:center;">
+              <input type="text" id="edit-prod-subcat-custom" class="form-input" placeholder="Type new subcategory..." autocomplete="off" style="flex:1;" />
+              <button type="button" id="edit-prod-subcat-cancel" class="btn btn-outline" style="padding:8px 11px;font-size:11.5px;white-space:nowrap;" title="Return to subcategory dropdown">← List</button>
+            </div>
           </div>
         </div>
 
@@ -3434,23 +3726,21 @@ var formatDateString = window.formatDateString || formatDateTime;
         </div>
 
         <!-- Product Image Gallery & Order Management Section -->
-        <div class="form-group" style="background:#f8fafc;padding:16px;border-radius:0px;border:1.5px solid #cbd5e1;margin-bottom:18px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-            <label class="form-label" style="display:flex;align-items:center;gap:6px;margin:0;font-size:14px;font-weight:800;color:#111111;">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-              <span>Product Images &amp; Display Order <span style="color:#dc2626;">*</span></span>
+        <div class="form-group" style="background:#f8fafc;padding:16px;border:1px solid #cbd5e1;margin-bottom:18px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+            <label class="form-label" style="display:flex;align-items:center;gap:7px;margin:0;font-size:13px;font-weight:800;color:#111111;">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+              <span>Product Images &amp; Display Order *</span>
             </label>
-            <span id="edit-prod-gallery-count" class="badge" style="background:#111111;color:#fff;font-weight:700;">${productImages.length} Photos</span>
+            <span id="edit-prod-gallery-count" class="badge" style="background:#111111;color:#ffffff;font-weight:700;">${productImages.length} Photos</span>
           </div>
-          <div style="font-size:12px;color:#dc2626;font-weight:700;margin-bottom:12px;background:#fef2f2;border:1px solid #fecaca;padding:8px 12px;border-radius:0px;line-height:1.4;">
-            <span style="font-size:14px;margin-right:4px;">⚠️</span> <strong>Mandatory:</strong> At least one product photo is required. Photo <strong>#1 PRIMARY</strong> serves as the main catalog cover and the primary hero image.
-          </div>
+          <div id="edit-prod-gallery-notice"></div>
 
           <!-- Interactive Ordered Image List -->
-          <div id="edit-prod-gallery-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;"></div>
+          <div id="edit-prod-gallery-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;"></div>
 
           <!-- Add Image Tools -->
-          <div style="background:#ffffff;border:1.5px dashed #cbd5e1;border-radius:0px;padding:12px 14px;">
+          <div style="background:#ffffff;border:1.5px dashed #cbd5e1;padding:12px 14px;">
             <div style="font-size:12px;font-weight:700;color:#111111;margin-bottom:8px;display:flex;align-items:center;gap:6px;">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
               <span>Upload New Photos</span>
@@ -3499,123 +3789,31 @@ var formatDateString = window.formatDateString || formatDateTime;
     }
 
     function renderGalleryList() {
-      const container = document.getElementById('edit-prod-gallery-list');
-      const countBadge = document.getElementById('edit-prod-gallery-count');
-      if (!container) return;
-
-      if (countBadge) {
-        countBadge.textContent = `${productImages.length} Photo${productImages.length === 1 ? '' : 's'}`;
-      }
-
-      if (productImages.length === 0) {
-        container.innerHTML = `
-          <div style="text-align:center;padding:16px;background:#fff;border:1px dashed #cbd5e1;border-radius:0px;color:#94a3b8;font-size:12px;">
-            No photos in gallery. Add photos below to showcase this product.
-          </div>
-        `;
-        return;
-      }
-
-      container.innerHTML = productImages.map((img, idx) => {
-        const isFirst = (idx === 0);
-        const isLast = (idx === productImages.length - 1);
-        const resolvedSrc = resolveAdminAsset(img.url);
-
-        return `
-          <div style="display:flex;align-items:center;gap:12px;background:#ffffff;border:1px solid ${isFirst ? '#86efac' : '#e2e8f0'};border-radius:0px;padding:8px 12px;box-shadow:0 1px 2px rgba(0,0,0,0.02);">
-            <div style="display:flex;align-items:center;justify-content:center;min-width:32px;">
-              ${isFirst
-                ? `<span style="font-size:10px;font-weight:800;background:#16a34a;color:#fff;padding:3px 7px;border-radius:0px;white-space:nowrap;">★ #1 PRIMARY</span>`
-                : `<span style="font-size:11px;font-weight:700;background:#f1f5f9;color:#475569;padding:3px 7px;border-radius:0px;border:1px solid #cbd5e1;">#${idx + 1}</span>`
-              }
-            </div>
-            <img src="${resolvedSrc}" alt="Gallery ${idx + 1}" style="width:50px;height:50px;object-fit:cover;border-radius:0px;border:1px solid #cbd5e1;background:#f8fafc;" onerror="this.onerror=null;this.src='${resolveAdminAsset('6424266ea05809dff501d86e/lane4-6dbhNuWa5oI-640x640.jpg')}';" />
-            <div style="flex:1;min-width:0;">
-              <input type="text" class="form-input edit-gallery-alt" data-idx="${idx}" value="${escapeHtml(img.alt || '')}" placeholder="Alt text / description" style="font-size:11px;padding:4px 8px;margin-bottom:3px;height:26px;" />
-              <div style="font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px;" title="${escapeHtml(img.url)}">
-                ${escapeHtml(img.url)}
-              </div>
-            </div>
-            <div style="display:flex;align-items:center;gap:4px;">
-              <button type="button" class="btn btn-outline btn-gallery-up" data-idx="${idx}" ${isFirst ? 'disabled style="opacity:0.3;cursor:not-allowed;padding:5px 8px;font-size:11px;"' : 'style="padding:5px 8px;font-size:11px;cursor:pointer;"'} title="Move Earlier (Up in order)">
-                ▲
-              </button>
-              <button type="button" class="btn btn-outline btn-gallery-down" data-idx="${idx}" ${isLast ? 'disabled style="opacity:0.3;cursor:not-allowed;padding:5px 8px;font-size:11px;"' : 'style="padding:5px 8px;font-size:11px;cursor:pointer;"'} title="Move Later (Down in order)">
-                ▼
-              </button>
-              ${!isFirst ? `
-                <button type="button" class="btn btn-outline btn-gallery-primary" data-idx="${idx}" style="padding:5px 8px;font-size:11px;color:#16a34a;border-color:#bbf7d0;background:#f0fdf4;cursor:pointer;" title="Make Primary Cover photo">
-                  ★ Cover
-                </button>
-              ` : ''}
-              <button type="button" class="btn btn-danger btn-gallery-remove" data-idx="${idx}" style="padding:5px 8px;font-size:11px;cursor:pointer;" title="Remove this photo">
-                ✕
-              </button>
-            </div>
-          </div>
-        `;
-      }).join('');
-
-      // Wire buttons
-      container.querySelectorAll('.btn-gallery-up').forEach(btn => {
-        btn.onclick = () => {
-          const idx = parseInt(btn.getAttribute('data-idx'), 10);
-          if (idx > 0) {
-            const temp = productImages[idx];
-            productImages[idx] = productImages[idx - 1];
-            productImages[idx - 1] = temp;
-            reindexImages();
-            renderGalleryList();
-          }
-        };
-      });
-
-      container.querySelectorAll('.btn-gallery-down').forEach(btn => {
-        btn.onclick = () => {
-          const idx = parseInt(btn.getAttribute('data-idx'), 10);
-          if (idx < productImages.length - 1) {
-            const temp = productImages[idx];
-            productImages[idx] = productImages[idx + 1];
-            productImages[idx + 1] = temp;
-            reindexImages();
-            renderGalleryList();
-          }
-        };
-      });
-
-      container.querySelectorAll('.btn-gallery-primary').forEach(btn => {
-        btn.onclick = () => {
-          const idx = parseInt(btn.getAttribute('data-idx'), 10);
-          if (idx > 0) {
-            const item = productImages.splice(idx, 1)[0];
-            productImages.unshift(item);
-            reindexImages();
-            renderGalleryList();
-            showToast('Set as primary cover photo', 'info');
-          }
-        };
-      });
-
-      container.querySelectorAll('.btn-gallery-remove').forEach(btn => {
-        btn.onclick = () => {
-          const idx = parseInt(btn.getAttribute('data-idx'), 10);
-          productImages.splice(idx, 1);
+      renderAdminGalleryRows({
+        listEl: document.getElementById('edit-prod-gallery-list'),
+        countEl: document.getElementById('edit-prod-gallery-count'),
+        noticeEl: document.getElementById('edit-prod-gallery-notice'),
+        images: productImages,
+        emptyText: 'No photos in gallery. Add photos below to showcase this product.',
+        coverToastMsg: 'Set as primary cover photo',
+        onChange: () => {
           reindexImages();
           renderGalleryList();
-        };
-      });
-
-      container.querySelectorAll('.edit-gallery-alt').forEach(input => {
-        input.onchange = () => {
-          const idx = parseInt(input.getAttribute('data-idx'), 10);
-          if (productImages[idx]) {
-            productImages[idx].alt = input.value.trim();
-          }
-        };
+        }
       });
     }
 
     renderGalleryList();
+
+    bindSubcategoryDropdown({
+      catSelectEl: document.getElementById('edit-prod-cat'),
+      subSelectEl: document.getElementById('edit-prod-subcat-select'),
+      hiddenInputEl: document.getElementById('edit-prod-subcat'),
+      customWrapEl: document.getElementById('edit-prod-subcat-custom-wrap'),
+      customInputEl: document.getElementById('edit-prod-subcat-custom'),
+      cancelCustomBtn: document.getElementById('edit-prod-subcat-cancel'),
+      categoriesList: adminCategoriesList
+    });
 
     // File input multi-upload
     const fileAddInput = document.getElementById('edit-prod-add-files');
@@ -3790,7 +3988,7 @@ var formatDateString = window.formatDateString || formatDateTime;
           const patchPayload = {
             name,
             category,
-            subcategory: subcatVal || undefined,
+            subcategory: subcatVal || null,
             regularPrice,
             salePrice,
             stockQuantity,
@@ -3827,10 +4025,12 @@ var formatDateString = window.formatDateString || formatDateTime;
   };
 
   async function openAddProductModal() {
+    let adminCategoriesList = [];
     let catOptions = '<option value="training-gear">Training Gear</option><option value="goggles">Goggles</option><option value="racing-caps">Racing Caps</option><option value="swimwear">Swimwear</option><option value="accessories">Accessories</option>';
     try {
       const res = await window.lane4ApiRequest('/admin/categories');
       if (res && res.data && res.data.length > 0) {
+        adminCategoriesList = res.data;
         catOptions = res.data.map(c => `<option value="${c.slug}">${c.name}</option>`).join('');
       }
     } catch (e) {}
@@ -3859,8 +4059,16 @@ var formatDateString = window.formatDateString || formatDateTime;
           </div>
           <div class="form-group" style="flex:1;">
             <label class="form-label">Subcategory (Optional)</label>
-            <input type="text" id="new-prod-subcategory" class="form-input" placeholder="e.g. Resistance Gear" />
+            <select id="new-prod-subcat-select" class="form-select"></select>
+            <input type="hidden" id="new-prod-subcategory" value="" />
+            <div id="new-prod-subcat-custom-wrap" style="display:none;gap:6px;align-items:center;">
+              <input type="text" id="new-prod-subcat-custom" class="form-input" placeholder="Type new subcategory..." autocomplete="off" style="flex:1;" />
+              <button type="button" id="new-prod-subcat-cancel" class="btn btn-outline" style="padding:8px 11px;font-size:11.5px;white-space:nowrap;" title="Return to subcategory dropdown">← List</button>
+            </div>
           </div>
+        </div>
+
+        <div class="form-row">
           <div class="form-group" style="flex:1;">
             <label class="form-label">Regular Price (₹ INR) *</label>
             <input type="number" id="new-prod-price" class="form-input" placeholder="1999" min="1" step="1" required />
@@ -3898,21 +4106,19 @@ var formatDateString = window.formatDateString || formatDateTime;
         </div>
 
         <!-- Product Image Gallery & Order Section -->
-        <div class="form-group" style="background:#f8fafc;padding:16px;border-radius:0px;border:1.5px solid #cbd5e1;margin-bottom:18px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-            <label class="form-label" style="display:flex;align-items:center;gap:6px;margin:0;font-size:14px;font-weight:800;color:#111111;">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-              <span>Product Image Gallery &amp; Display Order <span style="color:#dc2626;">*</span></span>
+        <div class="form-group" style="background:#f8fafc;padding:16px;border:1px solid #cbd5e1;margin-bottom:18px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+            <label class="form-label" style="display:flex;align-items:center;gap:7px;margin:0;font-size:13px;font-weight:800;color:#111111;">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+              <span>Product Image Gallery &amp; Display Order *</span>
             </label>
-            <span id="new-prod-gallery-count" class="badge" style="background:#111111;color:#fff;font-weight:700;">0 Photos</span>
+            <span id="new-prod-gallery-count" class="badge" style="background:#dc2626;color:#ffffff;font-weight:700;">0 Photos</span>
           </div>
-          <div style="font-size:12px;color:#dc2626;font-weight:700;margin-bottom:12px;background:#fef2f2;border:1px solid #fecaca;padding:8px 12px;border-radius:0px;line-height:1.4;">
-            <span style="font-size:14px;margin-right:4px;">⚠️</span> <strong>Mandatory:</strong> At least one product photo must be uploaded. Products cannot be added without an image. Photo <strong>#1 PRIMARY</strong> will be the main storefront cover image.
-          </div>
+          <div id="new-prod-gallery-notice"></div>
 
-          <div id="new-prod-gallery-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;"></div>
+          <div id="new-prod-gallery-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;"></div>
 
-          <div style="background:#ffffff;border:1.5px dashed #cbd5e1;border-radius:0px;padding:12px 14px;">
+          <div style="background:#ffffff;border:1.5px dashed #cbd5e1;padding:12px 14px;">
             <div style="font-size:12px;font-weight:700;color:#111111;margin-bottom:8px;display:flex;align-items:center;gap:6px;">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
               <span>Upload Product Photos</span>
@@ -3956,122 +4162,31 @@ var formatDateString = window.formatDateString || formatDateTime;
     }
 
     function renderNewGalleryList() {
-      const container = document.getElementById('new-prod-gallery-list');
-      const countBadge = document.getElementById('new-prod-gallery-count');
-      if (!container) return;
-
-      if (countBadge) {
-        countBadge.textContent = `${newProductImages.length} Photo${newProductImages.length === 1 ? '' : 's'}`;
-      }
-
-      if (newProductImages.length === 0) {
-        container.innerHTML = `
-          <div style="text-align:center;padding:16px;background:#fff;border:1px dashed #cbd5e1;border-radius:0px;color:#94a3b8;font-size:12px;">
-            No photos added yet. Select photos below to build this product's gallery.
-          </div>
-        `;
-        return;
-      }
-
-      container.innerHTML = newProductImages.map((img, idx) => {
-        const isFirst = (idx === 0);
-        const isLast = (idx === newProductImages.length - 1);
-        const resolvedSrc = resolveAdminAsset(img.url);
-
-        return `
-          <div style="display:flex;align-items:center;gap:12px;background:#ffffff;border:1px solid ${isFirst ? '#86efac' : '#e2e8f0'};border-radius:0px;padding:8px 12px;box-shadow:0 1px 2px rgba(0,0,0,0.02);">
-            <div style="display:flex;align-items:center;justify-content:center;min-width:32px;">
-              ${isFirst
-                ? `<span style="font-size:10px;font-weight:800;background:#16a34a;color:#fff;padding:3px 7px;border-radius:0px;white-space:nowrap;">★ #1 PRIMARY</span>`
-                : `<span style="font-size:11px;font-weight:700;background:#f1f5f9;color:#475569;padding:3px 7px;border-radius:0px;border:1px solid #cbd5e1;">#${idx + 1}</span>`
-              }
-            </div>
-            <img src="${resolvedSrc}" alt="Gallery ${idx + 1}" style="width:50px;height:50px;object-fit:cover;border-radius:0px;border:1px solid #cbd5e1;background:#f8fafc;" onerror="this.onerror=null;this.src='${resolveAdminAsset('6424266ea05809dff501d86e/lane4-6dbhNuWa5oI-640x640.jpg')}';" />
-            <div style="flex:1;min-width:0;">
-              <input type="text" class="form-input new-gallery-alt" data-idx="${idx}" value="${escapeHtml(img.alt || '')}" placeholder="Alt text / description" style="font-size:11px;padding:4px 8px;margin-bottom:3px;height:26px;" />
-              <div style="font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px;" title="${escapeHtml(img.url)}">
-                ${escapeHtml(img.url)}
-              </div>
-            </div>
-            <div style="display:flex;align-items:center;gap:4px;">
-              <button type="button" class="btn btn-outline btn-new-gallery-up" data-idx="${idx}" ${isFirst ? 'disabled style="opacity:0.3;cursor:not-allowed;padding:5px 8px;font-size:11px;"' : 'style="padding:5px 8px;font-size:11px;cursor:pointer;"'} title="Move Earlier (Up)">
-                ▲
-              </button>
-              <button type="button" class="btn btn-outline btn-new-gallery-down" data-idx="${idx}" ${isLast ? 'disabled style="opacity:0.3;cursor:not-allowed;padding:5px 8px;font-size:11px;"' : 'style="padding:5px 8px;font-size:11px;cursor:pointer;"'} title="Move Later (Down)">
-                ▼
-              </button>
-              ${!isFirst ? `
-                <button type="button" class="btn btn-outline btn-new-gallery-primary" data-idx="${idx}" style="padding:5px 8px;font-size:11px;color:#16a34a;border-color:#bbf7d0;background:#f0fdf4;cursor:pointer;" title="Set as primary cover image">
-                  ★ Cover
-                </button>
-              ` : ''}
-              <button type="button" class="btn btn-danger btn-new-gallery-remove" data-idx="${idx}" style="padding:5px 8px;font-size:11px;cursor:pointer;" title="Remove this photo">
-                ✕
-              </button>
-            </div>
-          </div>
-        `;
-      }).join('');
-
-      container.querySelectorAll('.btn-new-gallery-up').forEach(btn => {
-        btn.onclick = () => {
-          const idx = parseInt(btn.getAttribute('data-idx'), 10);
-          if (idx > 0) {
-            const temp = newProductImages[idx];
-            newProductImages[idx] = newProductImages[idx - 1];
-            newProductImages[idx - 1] = temp;
-            reindexNewImages();
-            renderNewGalleryList();
-          }
-        };
-      });
-
-      container.querySelectorAll('.btn-new-gallery-down').forEach(btn => {
-        btn.onclick = () => {
-          const idx = parseInt(btn.getAttribute('data-idx'), 10);
-          if (idx < newProductImages.length - 1) {
-            const temp = newProductImages[idx];
-            newProductImages[idx] = newProductImages[idx + 1];
-            newProductImages[idx + 1] = temp;
-            reindexNewImages();
-            renderNewGalleryList();
-          }
-        };
-      });
-
-      container.querySelectorAll('.btn-new-gallery-primary').forEach(btn => {
-        btn.onclick = () => {
-          const idx = parseInt(btn.getAttribute('data-idx'), 10);
-          if (idx > 0) {
-            const item = newProductImages.splice(idx, 1)[0];
-            newProductImages.unshift(item);
-            reindexNewImages();
-            renderNewGalleryList();
-            showToast('Set as primary cover image', 'info');
-          }
-        };
-      });
-
-      container.querySelectorAll('.btn-new-gallery-remove').forEach(btn => {
-        btn.onclick = () => {
-          const idx = parseInt(btn.getAttribute('data-idx'), 10);
-          newProductImages.splice(idx, 1);
+      renderAdminGalleryRows({
+        listEl: document.getElementById('new-prod-gallery-list'),
+        countEl: document.getElementById('new-prod-gallery-count'),
+        noticeEl: document.getElementById('new-prod-gallery-notice'),
+        images: newProductImages,
+        emptyText: 'No photos added yet. Select photos below to build this product\'s gallery.',
+        coverToastMsg: 'Set as primary cover image',
+        onChange: () => {
           reindexNewImages();
           renderNewGalleryList();
-        };
-      });
-
-      container.querySelectorAll('.new-gallery-alt').forEach(input => {
-        input.onchange = () => {
-          const idx = parseInt(input.getAttribute('data-idx'), 10);
-          if (newProductImages[idx]) {
-            newProductImages[idx].alt = input.value.trim();
-          }
-        };
+        }
       });
     }
 
     renderNewGalleryList();
+
+    bindSubcategoryDropdown({
+      catSelectEl: document.getElementById('new-prod-category'),
+      subSelectEl: document.getElementById('new-prod-subcat-select'),
+      hiddenInputEl: document.getElementById('new-prod-subcategory'),
+      customWrapEl: document.getElementById('new-prod-subcat-custom-wrap'),
+      customInputEl: document.getElementById('new-prod-subcat-custom'),
+      cancelCustomBtn: document.getElementById('new-prod-subcat-cancel'),
+      categoriesList: adminCategoriesList
+    });
 
     // Multi file upload handler
     const fileInput = document.getElementById('new-prod-image-file');
@@ -5337,9 +5452,15 @@ var formatDateString = window.formatDateString || formatDateTime;
 
       const freeThresh = Math.round((s.freeShippingThresholdPaise || 99900) / 100);
       const stdRate = Math.round((s.standardRatePaise || 9900) / 100);
+      const sc = st.showcase || {};
+      const sp = sc.spotlight || {};
+      const sr = sc.story || {};
+      const fList = Array.isArray(sc.founders) ? sc.founders : [];
+      const f0 = fList[0] || { name: 'Yash Gulhane', role: 'Founder', bio: 'International medalist swimmer and B.Tech Engineer.', imageUrl: '6424266ea05809dff501d86e/Yash-640w.jpeg' };
+      const f1 = fList[1] || { name: 'Riddhi Parmar', role: 'Co-Founder', bio: 'International Masters medalist Swimmer , MBA in Finance and swim coach at VIBGYOR World Academy.', imageUrl: '6424266ea05809dff501d86e/lane4-mVXZfwNkZ68-640x960.jpg' };
 
       container.innerHTML = `
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(360px, 1fr));gap:24px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 340px), 1fr));gap:24px;">
           <!-- Payment QR Settings Card -->
           <div class="card" style="border:1px solid #cbd5e1;border-radius:0px;box-shadow:0 4px 16px -2px rgba(15,23,42,0.06);background:#ffffff;">
             <div class="card-header" style="background:#ffffff;padding:18px 22px;border-bottom:1.5px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;">
@@ -5582,7 +5703,7 @@ var formatDateString = window.formatDateString || formatDateTime;
                   <input type="text" id="set-store-legal-name" value="${escapeHtml(st.legalName || st.storeName || 'The Lane4 Performance Store')}" style="width:100%;padding:11px 14px;border:1.5px solid #cbd5e1;border-radius:0px;background:#f8fafc;font-family:inherit;font-size:14px;color:#111111;box-sizing:border-box;" required />
                 </div>
 
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
+                <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;margin-bottom:14px;">
                   <div>
                     <label style="display:block;font-size:11.5px;font-weight:800;color:#334155;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">Support Email</label>
                     <input type="email" id="set-store-email" value="${escapeHtml(st.supportEmail || 'Lane4performancestore@gmail.com')}" style="width:100%;padding:11px 14px;border:1.5px solid #cbd5e1;border-radius:0px;background:#f8fafc;font-family:inherit;font-size:13px;color:#111111;box-sizing:border-box;" required />
@@ -5604,6 +5725,146 @@ var formatDateString = window.formatDateString || formatDateTime;
                 </button>
               </form>
             </div>
+          </div>
+        </div>
+
+        <!-- Storefront Showcase & Founder Media Settings Card -->
+        <div class="card" style="margin-top:24px;border:1px solid #cbd5e1;border-radius:0px;box-shadow:0 4px 16px -2px rgba(15,23,42,0.06);background:#ffffff;">
+          <div class="card-header" style="background:#ffffff;padding:18px 22px;border-bottom:1.5px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <div style="width:36px;height:36px;border-radius:0px;background:#f1f5f9;display:flex;align-items:center;justify-content:center;color:#111111;">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+              </div>
+              <div>
+                <div class="card-title" style="font-size:16px;font-weight:900;color:#111111;">Storefront Showcase &amp; Founder Media</div>
+                <div style="font-size:12px;color:#64748b;">Edit the Surge Swim spotlight, Our Story feature photo/copy, and About page Founder cards cleanly without touching code</div>
+              </div>
+            </div>
+            <span class="badge badge-verified" style="font-size:10px;font-weight:800;letter-spacing:0.5px;">LIVE SYNCED</span>
+          </div>
+
+          <div class="card-body" style="padding:22px;">
+            <form id="lane4-settings-showcase-form">
+              <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 280px), 1fr));gap:18px;margin-bottom:20px;">
+                <!-- Panel 1: Surge Swim Spotlight -->
+                <div style="border:1.5px solid #e2e8f0;padding:16px;background:#f8fafc;">
+                  <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#111111;margin-bottom:12px;border-bottom:1px solid #cbd5e1;padding-bottom:8px;">Homepage Spotlight (Surge Swim)</div>
+                  <div style="display:flex;gap:12px;align-items:center;margin-bottom:12px;">
+                    <img id="preview-sc-spot-img" src="${escapeHtml(resolveAdminAsset(sp.imageUrl || '6424266ea05809dff501d86e/lane4-goggles-banner.svg'))}" alt="Spotlight preview" style="width:84px;height:72px;object-fit:cover;border:1px solid #cbd5e1;background:#ffffff;" />
+                    <div style="flex:1;min-width:0;">
+                      <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Upload New Image</label>
+                      <input type="file" id="upload-sc-spot-img" accept="image/png,image/jpeg,image/webp,image/svg+xml" style="font-size:11px;width:100%;" />
+                      <div style="font-size:10.5px;color:#64748b;margin-top:3px;">Auto-frames right-side hero panel cleanly (recommended ~1200×1100px or 4:5).</div>
+                    </div>
+                  </div>
+                  <div style="margin-bottom:10px;">
+                    <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Image Path / URL</label>
+                    <input type="text" id="set-sc-spot-img" value="${escapeHtml(sp.imageUrl || '6424266ea05809dff501d86e/lane4-goggles-banner.svg')}" class="form-input" style="font-size:12px;" />
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
+                    <div>
+                      <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Badge</label>
+                      <input type="text" id="set-sc-spot-badge" value="${escapeHtml(sp.badge || 'NEW')}" class="form-input" style="font-size:12px;" />
+                    </div>
+                    <div>
+                      <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Brand Tag</label>
+                      <input type="text" id="set-sc-spot-brand" value="${escapeHtml(sp.brandLabel || 'Surge Swim')}" class="form-input" style="font-size:12px;" />
+                    </div>
+                  </div>
+                  <div style="margin-bottom:10px;">
+                    <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Headline</label>
+                    <input type="text" id="set-sc-spot-title" value="${escapeHtml(sp.title || 'Introducing Surge Swim, our own brand')}" class="form-input" style="font-size:12px;" />
+                  </div>
+                  <div style="margin-bottom:10px;">
+                    <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Subtitle</label>
+                    <textarea id="set-sc-spot-subtitle" rows="2" class="form-textarea" style="font-size:12px;">${escapeHtml(sp.subtitle || 'Premium, stylish swimming essentials for the next generation of swimmers.')}</textarea>
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                    <div>
+                      <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Button Label</label>
+                      <input type="text" id="set-sc-spot-cta" value="${escapeHtml(sp.ctaText || 'Shop')}" class="form-input" style="font-size:12px;" />
+                    </div>
+                    <div>
+                      <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Button Link</label>
+                      <input type="text" id="set-sc-spot-href" value="${escapeHtml(sp.ctaHref || 'shop.html')}" class="form-input" style="font-size:12px;" />
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Panel 2: Our Story Section -->
+                <div style="border:1.5px solid #e2e8f0;padding:16px;background:#f8fafc;">
+                  <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#111111;margin-bottom:12px;border-bottom:1px solid #cbd5e1;padding-bottom:8px;">Homepage Our Story Section</div>
+                  <div style="display:flex;gap:12px;align-items:center;margin-bottom:12px;">
+                    <img id="preview-sc-story-img" src="${escapeHtml(resolveAdminAsset(sr.imageUrl || '6424266ea05809dff501d86e/lane4-story-800.jpg'))}" alt="Story preview" style="width:72px;height:72px;object-fit:cover;border:1px solid #cbd5e1;background:#ffffff;" />
+                    <div style="flex:1;min-width:0;">
+                      <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Upload New Photo</label>
+                      <input type="file" id="upload-sc-story-img" accept="image/png,image/jpeg,image/webp" style="font-size:11px;width:100%;" />
+                    </div>
+                  </div>
+                  <div style="margin-bottom:10px;">
+                    <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Photo Path / URL</label>
+                    <input type="text" id="set-sc-story-img" value="${escapeHtml(sr.imageUrl || '6424266ea05809dff501d86e/lane4-story-800.jpg')}" class="form-input" style="font-size:12px;" />
+                  </div>
+                  <div style="margin-bottom:10px;">
+                    <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Section Eyebrow</label>
+                    <input type="text" id="set-sc-story-label" value="${escapeHtml(sr.label || 'OUR STORY')}" class="form-input" style="font-size:12px;" />
+                  </div>
+                  <div style="margin-bottom:10px;">
+                    <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Main Statement</label>
+                    <textarea id="set-sc-story-headline" rows="2" class="form-textarea" style="font-size:12px;">${escapeHtml(sr.headline || 'By Swimmers. For Swimmers. Beyond Limits.')}</textarea>
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                    <div>
+                      <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Button Label</label>
+                      <input type="text" id="set-sc-story-cta" value="${escapeHtml(sr.ctaText || 'Learn more about')}" class="form-input" style="font-size:12px;" />
+                    </div>
+                    <div>
+                      <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Button Link</label>
+                      <input type="text" id="set-sc-story-href" value="${escapeHtml(sr.ctaHref || 'about.html')}" class="form-input" style="font-size:12px;" />
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Panel 3: About Founders -->
+                <div style="border:1.5px solid #e2e8f0;padding:16px;background:#f8fafc;">
+                  <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#111111;margin-bottom:12px;border-bottom:1px solid #cbd5e1;padding-bottom:8px;">About Page Founders</div>
+
+                  <div style="margin-bottom:14px;padding-bottom:12px;border-bottom:1px dashed #cbd5e1;">
+                    <div style="display:flex;gap:10px;align-items:center;margin-bottom:8px;">
+                      <img id="preview-sc-f0-img" src="${escapeHtml(resolveAdminAsset(f0.imageUrl || '6424266ea05809dff501d86e/Yash-640w.jpeg'))}" alt="Founder 1" style="width:54px;height:62px;object-fit:cover;object-position:top center;border:1px solid #cbd5e1;background:#ffffff;" />
+                      <div style="flex:1;min-width:0;">
+                        <div style="font-size:11px;font-weight:800;color:#111111;margin-bottom:4px;">Founder #1 Photo</div>
+                        <input type="file" id="upload-sc-f0-img" accept="image/png,image/jpeg,image/webp" style="font-size:11px;width:100%;" />
+                      </div>
+                    </div>
+                    <input type="text" id="set-sc-f0-img" value="${escapeHtml(f0.imageUrl || '6424266ea05809dff501d86e/Yash-640w.jpeg')}" class="form-input" placeholder="Image URL" style="font-size:11px;margin-bottom:6px;" />
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;">
+                      <input type="text" id="set-sc-f0-name" value="${escapeHtml(f0.name || '')}" class="form-input" placeholder="Name" style="font-size:12px;" />
+                      <input type="text" id="set-sc-f0-role" value="${escapeHtml(f0.role || '')}" class="form-input" placeholder="Role" style="font-size:12px;" />
+                    </div>
+                    <input type="text" id="set-sc-f0-bio" value="${escapeHtml(f0.bio || '')}" class="form-input" placeholder="Short Bio" style="font-size:12px;" />
+                  </div>
+
+                  <div>
+                    <div style="display:flex;gap:10px;align-items:center;margin-bottom:8px;">
+                      <img id="preview-sc-f1-img" src="${escapeHtml(resolveAdminAsset(f1.imageUrl || '6424266ea05809dff501d86e/lane4-mVXZfwNkZ68-640x960.jpg'))}" alt="Founder 2" style="width:54px;height:62px;object-fit:cover;object-position:top center;border:1px solid #cbd5e1;background:#ffffff;" />
+                      <div style="flex:1;min-width:0;">
+                        <div style="font-size:11px;font-weight:800;color:#111111;margin-bottom:4px;">Founder #2 Photo</div>
+                        <input type="file" id="upload-sc-f1-img" accept="image/png,image/jpeg,image/webp" style="font-size:11px;width:100%;" />
+                      </div>
+                    </div>
+                    <input type="text" id="set-sc-f1-img" value="${escapeHtml(f1.imageUrl || '6424266ea05809dff501d86e/lane4-mVXZfwNkZ68-640x960.jpg')}" class="form-input" placeholder="Image URL" style="font-size:11px;margin-bottom:6px;" />
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;">
+                      <input type="text" id="set-sc-f1-name" value="${escapeHtml(f1.name || '')}" class="form-input" placeholder="Name" style="font-size:12px;" />
+                      <input type="text" id="set-sc-f1-role" value="${escapeHtml(f1.role || '')}" class="form-input" placeholder="Role" style="font-size:12px;" />
+                    </div>
+                    <input type="text" id="set-sc-f1-bio" value="${escapeHtml(f1.bio || '')}" class="form-input" placeholder="Short Bio" style="font-size:12px;" />
+                  </div>
+                </div>
+              </div>
+
+              <button type="submit" id="btn-save-showcase" class="btn" style="background:#111111;color:#ffffff;padding:12px 24px;font-size:13.5px;font-weight:800;border-radius:0px;letter-spacing:0.3px;cursor:pointer;">Save Showcase &amp; Founder Media</button>
+            </form>
           </div>
         </div>
       `;
@@ -5825,6 +6086,100 @@ var formatDateString = window.formatDateString || formatDateTime;
               btn.disabled = false;
               btn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg><span>Update Store Profile &amp; GSTIN</span>`;
             }
+          }
+        };
+      }
+
+      // Showcase & Founder Media image uploaders + save handler
+      [
+        ['upload-sc-spot-img', 'set-sc-spot-img', 'preview-sc-spot-img'],
+        ['upload-sc-story-img', 'set-sc-story-img', 'preview-sc-story-img'],
+        ['upload-sc-f0-img', 'set-sc-f0-img', 'preview-sc-f0-img'],
+        ['upload-sc-f1-img', 'set-sc-f1-img', 'preview-sc-f1-img']
+      ].forEach(([fileId, urlId, prevId]) => {
+        const fileEl = document.getElementById(fileId);
+        const urlEl = document.getElementById(urlId);
+        const prevEl = document.getElementById(prevId);
+        if (urlEl && prevEl) {
+          urlEl.addEventListener('input', () => {
+            if (urlEl.value.trim()) prevEl.src = resolveAdminAsset(urlEl.value.trim());
+          });
+        }
+        if (fileEl) {
+          fileEl.onchange = async () => {
+            const file = fileEl.files && fileEl.files[0];
+            if (!file) return;
+            try {
+              showToast('Uploading showcase image...', 'info');
+              const fd = new FormData();
+              fd.append('image', file);
+              const upRes = await window.lane4ApiRequest('/admin/uploads/image', { method: 'POST', body: fd });
+              const uploadedUrl = upRes && upRes.data && (upRes.data.secureUrl || upRes.data.url);
+              if (uploadedUrl) {
+                if (urlEl) urlEl.value = uploadedUrl;
+                if (prevEl) prevEl.src = resolveAdminAsset(uploadedUrl);
+                showToast('Image uploaded! Click "Save Showcase & Founder Media" to publish.', 'info');
+              }
+            } catch (err) {
+              showToast(`Upload failed: ${err.message}`, 'error');
+            } finally {
+              fileEl.value = '';
+            }
+          };
+        }
+      });
+
+      const showcaseForm = document.getElementById('lane4-settings-showcase-form');
+      if (showcaseForm) {
+        showcaseForm.onsubmit = async (e) => {
+          e.preventDefault();
+          const btn = document.getElementById('btn-save-showcase');
+          if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+          try {
+            const showcasePayload = {
+              showcase: {
+                spotlight: {
+                  badge: (document.getElementById('set-sc-spot-badge')?.value || '').trim(),
+                  brandLabel: (document.getElementById('set-sc-spot-brand')?.value || '').trim(),
+                  title: (document.getElementById('set-sc-spot-title')?.value || '').trim(),
+                  subtitle: (document.getElementById('set-sc-spot-subtitle')?.value || '').trim(),
+                  ctaText: (document.getElementById('set-sc-spot-cta')?.value || '').trim(),
+                  ctaHref: (document.getElementById('set-sc-spot-href')?.value || '').trim(),
+                  imageUrl: (document.getElementById('set-sc-spot-img')?.value || '').trim()
+                },
+                story: {
+                  label: (document.getElementById('set-sc-story-label')?.value || '').trim(),
+                  headline: (document.getElementById('set-sc-story-headline')?.value || '').trim(),
+                  ctaText: (document.getElementById('set-sc-story-cta')?.value || '').trim(),
+                  ctaHref: (document.getElementById('set-sc-story-href')?.value || '').trim(),
+                  imageUrl: (document.getElementById('set-sc-story-img')?.value || '').trim()
+                },
+                founders: [
+                  {
+                    name: (document.getElementById('set-sc-f0-name')?.value || '').trim(),
+                    role: (document.getElementById('set-sc-f0-role')?.value || '').trim(),
+                    bio: (document.getElementById('set-sc-f0-bio')?.value || '').trim(),
+                    imageUrl: (document.getElementById('set-sc-f0-img')?.value || '').trim()
+                  },
+                  {
+                    name: (document.getElementById('set-sc-f1-name')?.value || '').trim(),
+                    role: (document.getElementById('set-sc-f1-role')?.value || '').trim(),
+                    bio: (document.getElementById('set-sc-f1-bio')?.value || '').trim(),
+                    imageUrl: (document.getElementById('set-sc-f1-img')?.value || '').trim()
+                  }
+                ]
+              }
+            };
+
+            await window.lane4ApiRequest('/admin/store/settings', {
+              method: 'PATCH',
+              body: JSON.stringify(showcasePayload)
+            });
+            showToast('Storefront Showcase & Founder Media saved! Refresh homepage/About to see live changes.');
+          } catch (err) {
+            showToast(err.message || 'Failed to save showcase media settings', 'error');
+          } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Save Showcase & Founder Media'; }
           }
         };
       }

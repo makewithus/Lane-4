@@ -133,14 +133,41 @@ class CategoryService {
     const db = getDb();
     if (!db) return null;
 
+    const raw = String(slug || '').trim();
+    const norm = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const CATEGORY_ALIASES = {
+      'goggles': ['swimming-goggles'],
+      'swimming-goggles': ['goggles'],
+      'racing-caps': ['racing cap', 'racing-cap'],
+      'racing-cap': ['racing cap', 'racing-caps'],
+      'combos': ['combo-offers', 'combo offers'],
+      'combo-offers': ['combos', 'combo offers']
+    };
+
     const snap = await db.collection('categories')
-      .where('slug', '==', slug)
+      .where('slug', '==', raw)
       .where('isDeleted', '==', false)
-      .limit(1)
       .get();
 
-    if (snap.empty) return null;
-    return snap.docs[0].data();
+    const exactDocs = snap.docs.map(d => d.data());
+    const exactPublished = exactDocs.find(c => c.isPublished !== false);
+    if (exactPublished) return exactPublished;
+
+    // Fallback: match published category by normalized slug or known storefront alias
+    const pubSnap = await db.collection('categories')
+      .where('isPublished', '==', true)
+      .where('isDeleted', '==', false)
+      .get();
+    const pubCats = pubSnap.docs.map(d => d.data());
+    const candidates = new Set([raw.toLowerCase(), norm, ...(CATEGORY_ALIASES[norm] || [])]);
+    const aliasMatch = pubCats.find(c => {
+      const cs = String(c.slug || '').toLowerCase().trim();
+      const cn = cs.replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+      return candidates.has(cs) || candidates.has(cn);
+    });
+    if (aliasMatch) return aliasMatch;
+
+    return exactDocs[0] || null;
   }
 
   async createCategory(data) {

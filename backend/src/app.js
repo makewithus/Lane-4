@@ -319,48 +319,58 @@ if (config.env === 'production' && process.env.SERVE_FRONTEND !== 'true') {
   app.use(express.static(frontendRoot, staticOpts));
 
   function resolveSafeSlugPage(subdir, rawSlug) {
-    const cleanSlug = String(rawSlug || '').replace(/\.html$/i, '').trim();
-    if (!/^[a-z0-9-]+$/i.test(cleanSlug)) return null;
+    let decoded = String(rawSlug || '');
+    try { decoded = decodeURIComponent(decoded); } catch (_) {}
+    const cleanSlug = decoded.replace(/\.html$/i, '').trim();
+    if (!/^[a-z0-9 -]+$/i.test(cleanSlug)) return null;
     const baseDir = path.resolve(frontendRoot, subdir);
-    const candidate = path.resolve(baseDir, `${cleanSlug}.html`);
-    if (!candidate.startsWith(baseDir + path.sep)) return null;
+    const fileSlug = cleanSlug.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/(^-|-$)/g, '');
+    const candidate = fileSlug ? path.resolve(baseDir, `${fileSlug}.html`) : null;
+    if (candidate && !candidate.startsWith(baseDir + path.sep)) return null;
     return { cleanSlug, candidate };
   }
 
   // Route dynamic categories, subcategories & products cleanly to detail templates in local dev, or 404 when missing
   app.get(['/category/:cat/:subcat', '/category/:cat/:subcat.html'], async (req, res) => {
-    const catSlug = (req.params.cat || '').replace(/\.html$/i, '').toLowerCase().trim();
-    const subSlug = (req.params.subcat || '').replace(/\.html$/i, '').toLowerCase().trim();
-    if (!/^[a-z0-9-]+$/i.test(catSlug) || !/^[a-z0-9-]+$/i.test(subSlug)) {
+    let rawCat = req.params.cat || '';
+    let rawSub = req.params.subcat || '';
+    try { rawCat = decodeURIComponent(rawCat); } catch (_) {}
+    try { rawSub = decodeURIComponent(rawSub); } catch (_) {}
+    const catSlug = rawCat.replace(/\.html$/i, '').toLowerCase().trim();
+    const subSlug = rawSub.replace(/\.html$/i, '').toLowerCase().trim();
+    if (!/^[a-z0-9 -]+$/i.test(catSlug) || !/^[a-z0-9 -]+$/i.test(subSlug)) {
       return res.status(404).sendFile(path.join(frontendRoot, '404.html'));
     }
     try {
-      const { getDb } = require('./config/firebaseAdmin');
-      const db = getDb();
-      if (db) {
-        const snap = await db.collection('categories')
-          .where('slug', '==', catSlug)
-          .where('isDeleted', '==', false)
-          .limit(1)
-          .get();
-        if (!snap.empty) {
-          const catData = snap.docs[0].data();
-          if (catData.isPublished !== false) {
-            const subs = Array.isArray(catData.subcategories) ? catData.subcategories : [];
-            const hasMatchingSub = subs.some(s => String(s.slug || '').toLowerCase().trim() === subSlug);
-            if (hasMatchingSub) {
-              return res.sendFile(path.join(frontendRoot, 'category', 'detail.html'));
-            }
-            const prodSnap = await db.collection('products')
-              .where('categorySlug', '==', catSlug)
-              .where('subcategorySlug', '==', subSlug)
-              .where('isPublished', '==', true)
-              .where('isDeleted', '==', false)
-              .limit(1)
-              .get();
-            if (!prodSnap.empty) {
-              return res.sendFile(path.join(frontendRoot, 'category', 'detail.html'));
-            }
+      const categoryService = require('./services/categoryService');
+      const catData = await categoryService.getCategoryBySlug(catSlug);
+      if (catData && catData.isPublished !== false) {
+        const subs = Array.isArray(catData.subcategories) ? catData.subcategories : [];
+        const normSub = subSlug.replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+        const hasMatchingSub = subs.some(s => String(s.slug || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') === normSub);
+        if (hasMatchingSub) {
+          return res.sendFile(path.join(frontendRoot, 'category', 'detail.html'));
+        }
+        const { getDb } = require('./config/firebaseAdmin');
+        const db = getDb();
+        if (db) {
+          const prodSnap = await db.collection('products')
+            .where('subcategorySlug', '==', normSub)
+            .where('isPublished', '==', true)
+            .where('isDeleted', '==', false)
+            .get();
+          const normCat = String(catData.slug || catSlug).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+          const aliasSet = new Set([normCat, catSlug.replace(/[^a-z0-9]+/g, '-')]);
+          if (aliasSet.has('swimming-goggles') || aliasSet.has('goggles')) { aliasSet.add('goggles'); aliasSet.add('swimming-goggles'); }
+          if (aliasSet.has('racing-cap') || aliasSet.has('racing-caps')) { aliasSet.add('racing-cap'); aliasSet.add('racing-caps'); }
+          if (aliasSet.has('combo-offers') || aliasSet.has('combos')) { aliasSet.add('combo-offers'); aliasSet.add('combos'); }
+          const hasProd = prodSnap.docs.some(d => {
+            const p = d.data() || {};
+            const pCat = String(p.categorySlug || p.category || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+            return aliasSet.has(pCat);
+          });
+          if (hasProd) {
+            return res.sendFile(path.join(frontendRoot, 'category', 'detail.html'));
           }
         }
       }
@@ -374,22 +384,15 @@ if (config.env === 'production' && process.env.SERVE_FRONTEND !== 'true') {
       return res.status(404).sendFile(path.join(frontendRoot, '404.html'));
     }
     const { cleanSlug: slug, candidate } = resolved;
-    if (fs.existsSync(candidate)) return res.sendFile(candidate);
+    if (candidate && fs.existsSync(candidate)) return res.sendFile(candidate);
     if (['index.htm', 'about', 'shop', 'gallery', 'contact-us', 'faq', 'checkout', 'blog'].includes(slug)) {
       return res.redirect(slug === 'index.htm' ? '/' : `/${slug}.html`);
     }
     try {
-      const { getDb } = require('./config/firebaseAdmin');
-      const db = getDb();
-      if (db) {
-        const snap = await db.collection('categories')
-          .where('slug', '==', slug)
-          .where('isDeleted', '==', false)
-          .limit(1)
-          .get();
-        if (!snap.empty && snap.docs[0].data().isPublished !== false) {
-          return res.sendFile(path.join(frontendRoot, 'category', 'detail.html'));
-        }
+      const categoryService = require('./services/categoryService');
+      const catData = await categoryService.getCategoryBySlug(slug);
+      if (catData && catData.isPublished !== false) {
+        return res.sendFile(path.join(frontendRoot, 'category', 'detail.html'));
       }
     } catch (_) {}
     return res.status(404).sendFile(path.join(frontendRoot, '404.html'));

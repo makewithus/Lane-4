@@ -2,6 +2,86 @@ const { getDb } = require('../config/firebaseAdmin');
 
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 
+const DEFAULT_SHOWCASE = {
+  spotlight: {
+    badge: 'NEW',
+    brandLabel: 'Surge Swim',
+    title: 'Introducing Surge Swim, our own brand',
+    subtitle: 'Premium, stylish swimming essentials for the next generation of swimmers.',
+    ctaText: 'Shop',
+    ctaHref: 'shop.html',
+    imageUrl: '6424266ea05809dff501d86e/lane4-goggles-banner.svg'
+  },
+  story: {
+    label: 'OUR STORY',
+    headline: 'By Swimmers. For Swimmers. Beyond Limits.',
+    ctaText: 'Learn more about',
+    ctaHref: 'about.html',
+    imageUrl: '6424266ea05809dff501d86e/lane4-story-800.jpg'
+  },
+  founders: [
+    {
+      name: 'Yash Gulhane',
+      role: 'Founder',
+      bio: 'International medalist swimmer and B.Tech Engineer.',
+      imageUrl: '6424266ea05809dff501d86e/Yash-640w.jpeg'
+    },
+    {
+      name: 'Riddhi Parmar',
+      role: 'Co-Founder',
+      bio: 'International Masters medalist Swimmer , MBA in Finance and swim coach at VIBGYOR World Academy.',
+      imageUrl: '6424266ea05809dff501d86e/lane4-mVXZfwNkZ68-640x960.jpg'
+    }
+  ]
+};
+
+function sanitizeSafeUrl(value, fallback = '') {
+  const raw = String(value === undefined || value === null ? '' : value).trim();
+  if (!raw) return fallback;
+  const lower = raw.toLowerCase();
+  if (lower.startsWith('javascript:') || lower.startsWith('data:') || lower.startsWith('vbscript:')) {
+    return fallback;
+  }
+  return raw;
+}
+
+function mergeShowcase(existingShowcase, incomingShowcase) {
+  const cur = (existingShowcase && typeof existingShowcase === 'object') ? existingShowcase : {};
+  const inc = (incomingShowcase && typeof incomingShowcase === 'object') ? incomingShowcase : {};
+
+  const mergeObj = (def, prev, next, urlKeys = [], requiredKeys = []) => {
+    const out = { ...def, ...(prev && typeof prev === 'object' ? prev : {}) };
+    if (next && typeof next === 'object') {
+      for (const k of Object.keys(def)) {
+        if (next[k] !== undefined && next[k] !== null) {
+          const val = urlKeys.includes(k)
+            ? sanitizeSafeUrl(next[k], def[k])
+            : String(next[k]).trim();
+          out[k] = (requiredKeys.includes(k) && !val) ? def[k] : val;
+        }
+      }
+    }
+    return out;
+  };
+
+  const baseFounders = Array.isArray(cur.founders) && cur.founders.length ? cur.founders : DEFAULT_SHOWCASE.founders;
+  const incFounders = Array.isArray(inc.founders) ? inc.founders : null;
+  const maxLen = Math.max(DEFAULT_SHOWCASE.founders.length, baseFounders.length, incFounders ? incFounders.length : 0);
+  const founders = [];
+  for (let i = 0; i < maxLen; i++) {
+    const defItem = DEFAULT_SHOWCASE.founders[i] || { name: '', role: '', bio: '', imageUrl: '' };
+    const prevItem = baseFounders[i] || defItem;
+    const nextItem = incFounders ? incFounders[i] : null;
+    founders.push(mergeObj(defItem, prevItem, nextItem, ['imageUrl'], ['name', 'imageUrl']));
+  }
+
+  return {
+    spotlight: mergeObj(DEFAULT_SHOWCASE.spotlight, cur.spotlight, inc.spotlight, ['imageUrl', 'ctaHref'], ['title', 'ctaText', 'ctaHref', 'imageUrl']),
+    story: mergeObj(DEFAULT_SHOWCASE.story, cur.story, inc.story, ['imageUrl', 'ctaHref'], ['label', 'headline', 'ctaText', 'ctaHref', 'imageUrl']),
+    founders
+  };
+}
+
 const DEFAULT_STORE_SETTINGS = {
   storeName: 'The Lane4 Performance Store',
   legalName: 'The Lane4 Performance Store',
@@ -17,7 +97,8 @@ const DEFAULT_STORE_SETTINGS = {
   announcementBanner: {
     enabled: true,
     text: 'PAN India Delivery · Founded by National Medalist Swimmers in Nagpur'
-  }
+  },
+  showcase: DEFAULT_SHOWCASE
 };
 
 function isValidCertifiedGstin(gstin) {
@@ -50,7 +131,11 @@ class StoreSettingsService {
       const doc = await db.collection('storeSettings').doc('profile').get();
       if (doc.exists) stored = doc.data() || {};
     }
-    const merged = { ...DEFAULT_STORE_SETTINGS, ...stored };
+    const merged = {
+      ...DEFAULT_STORE_SETTINGS,
+      ...stored,
+      showcase: mergeShowcase(stored.showcase, null)
+    };
     const effectiveGstin = (merged.gstin || process.env.SELLER_GSTIN || '').trim().toUpperCase();
     return {
       ...merged,
@@ -79,6 +164,9 @@ class StoreSettingsService {
     }
     if (data.announcementBanner !== undefined && typeof data.announcementBanner === 'object') {
       updates.announcementBanner = data.announcementBanner;
+    }
+    if (data.showcase !== undefined && typeof data.showcase === 'object') {
+      updates.showcase = mergeShowcase(existingData.showcase, data.showcase);
     }
 
     // Preserve existing GSTIN unless explicitly updated with a valid 15-char GSTIN or explicitly cleared
