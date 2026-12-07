@@ -217,62 +217,166 @@
     storyEl.classList.add('lane4-story-revealed');
 
     const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let rafPending = false;
+    let rafId = 0;
+    let initialized = false;
+
+    const current = {
+      storyOp: 1,
+      subOp: 1,
+      subX: 0,
+      textOp: 1,
+      textX: 0,
+      headingOp: 1,
+      headingX: 0,
+      imgScale: 1,
+      imgRot: 0,
+      imgY: 0,
+      innerOp: 1,
+      innerY: 0
+    };
+
+    const target = {
+      storyOp: 1,
+      subOp: 1,
+      subX: 0,
+      textOp: 1,
+      textX: 0,
+      headingOp: 1,
+      headingX: 0,
+      imgScale: 1,
+      imgRot: 0,
+      imgY: 0,
+      innerOp: 1,
+      innerY: 0
+    };
 
     function clamp01(v) {
       return v < 0 ? 0 : (v > 1 ? 1 : v);
     }
 
-    function easeOutQuad(t) {
-      return 1 - (1 - t) * (1 - t);
+    function easeOutSine(t) {
+      return Math.sin(clamp01(t) * Math.PI * 0.5);
     }
 
-    function updateStoryMotion() {
-      rafPending = false;
+    function easeOutCubic(t) {
+      const k = 1 - clamp01(t);
+      return 1 - k * k * k;
+    }
+
+    function computeTargets() {
       if (reducedMotion) {
-        storyEl.style.setProperty('--l4-story-op', '1');
-        storyEl.style.setProperty('--l4-text-x', '0%');
-        storyEl.style.setProperty('--l4-heading-x', '0%');
-        storyEl.style.setProperty('--l4-sub-x', '0%');
-        storyEl.style.setProperty('--l4-img-scale', '1');
-        storyEl.style.setProperty('--l4-img-rot', '0deg');
+        target.storyOp = 1;
+        target.subOp = 1;
+        target.subX = 0;
+        target.textOp = 1;
+        target.textX = 0;
+        target.headingOp = 1;
+        target.headingX = 0;
+        target.imgScale = 1;
+        target.imgRot = 0;
+        target.imgY = 0;
+        target.innerOp = 1;
+        target.innerY = 0;
         return;
       }
 
       const vh = window.innerHeight || document.documentElement.clientHeight || 800;
-      const vw = window.innerWidth || document.documentElement.clientWidth || 1200;
       const rect = storyEl.getBoundingClientRect();
+      const boxW = Math.max(300, rect.width || window.innerWidth || 360);
 
-      // Span full visible scroll travel through the section so motion stays active while reading
-      const startTop = vh * 0.98;
-      const endTop = -Math.max(320, rect.height * 0.55);
-      const p = clamp01((startTop - rect.top) / Math.max(400, startTop - endTop));
+      // Phase 1: sweep cleanly from EXTREME opposite edges as the section scrolls from bottom to focal reading zone
+      const enterStart = vh * 0.98;
+      const enterEnd = vh * 0.18;
+      const rawEnter = clamp01((enterStart - rect.top) / Math.max(260, enterStart - enterEnd));
 
-      const glide = easeOutQuad(clamp01(p / 0.72));
-      const drift = vw > 767 ? clamp01((p - 0.72) / 0.28) * -2.2 : 0;
+      // Gentle entrance curve keeps motion visibly alive through mid-viewport instead of finishing off-screen
+      const enterSlide = easeOutSine(rawEnter);
+      const subSlide = easeOutCubic(clamp01(rawEnter / 0.55));
+      const imgSettle = easeOutCubic(clamp01(rawEnter / 0.72));
+      const innerSettle = easeOutCubic(clamp01((rawEnter - 0.14) / 0.65));
 
-      const op = clamp01(0.25 + p * 3.0);
-      const textX = (1 - glide) * 22 + drift;
-      const headingX = (1 - glide) * -32 + (drift * -0.8);
-      const subX = (1 - easeOutQuad(clamp01(p / 0.45))) * -14;
-      const imgScale = 0.88 + easeOutQuad(clamp01(p / 0.55)) * 0.12;
-      const imgRot = (1 - easeOutQuad(clamp01(p / 0.55))) * -9;
+      // Phase 2: continuous subtle opposite parallax drift once section scrolls up through and past center
+      const exitSpan = Math.max(320, rect.height * 0.68 + enterEnd);
+      const rawExit = clamp01((enterEnd - rect.top) / exitSpan);
 
-      storyEl.style.setProperty('--l4-story-op', op.toFixed(3));
-      storyEl.style.setProperty('--l4-text-x', textX.toFixed(2) + '%');
-      storyEl.style.setProperty('--l4-heading-x', headingX.toFixed(2) + '%');
-      storyEl.style.setProperty('--l4-sub-x', subX.toFixed(2) + '%');
-      storyEl.style.setProperty('--l4-img-scale', imgScale.toFixed(4));
-      storyEl.style.setProperty('--l4-img-rot', imgRot.toFixed(2) + 'deg');
+      const extremeRightOffset = boxW * 1.05;
+      const extremeLeftOffset = -boxW * 1.05;
+      const exitDrift = boxW * 0.22 * rawExit;
+
+      target.storyOp = clamp01(0.35 + rawEnter * 2.8);
+      target.subOp = clamp01(0.15 + rawEnter * 2.2);
+      target.subX = (1 - subSlide) * (-boxW * 0.75);
+
+      // "Performance / gear" glides in from extreme right -> focal lockup -> gentle left parallax on exit
+      target.textX = (1 - enterSlide) * extremeRightOffset - exitDrift;
+      target.textOp = clamp01(0.2 + rawEnter * 1.6);
+
+      // "for you" glides in from extreme left -> focal lockup -> gentle right parallax on exit
+      target.headingX = (1 - enterSlide) * extremeLeftOffset + exitDrift;
+      target.headingOp = clamp01(0.2 + rawEnter * 1.6);
+
+      // Refined photo unfolding + gentle vertical parallax depth
+      target.imgScale = 0.88 + imgSettle * 0.12;
+      target.imgRot = (1 - imgSettle) * -8;
+      target.imgY = (rawEnter - 0.5) * -10 + rawExit * -16;
+
+      target.innerOp = clamp01(0.1 + innerSettle * 0.9);
+      target.innerY = (1 - innerSettle) * 26;
+    }
+
+    function applyCssVars() {
+      storyEl.style.setProperty('--l4-story-op', current.storyOp.toFixed(3));
+      storyEl.style.setProperty('--l4-sub-op', current.subOp.toFixed(3));
+      storyEl.style.setProperty('--l4-sub-x', current.subX.toFixed(2) + 'px');
+      storyEl.style.setProperty('--l4-text-op', current.textOp.toFixed(3));
+      storyEl.style.setProperty('--l4-text-x', current.textX.toFixed(2) + 'px');
+      storyEl.style.setProperty('--l4-heading-op', current.headingOp.toFixed(3));
+      storyEl.style.setProperty('--l4-heading-x', current.headingX.toFixed(2) + 'px');
+      storyEl.style.setProperty('--l4-img-scale', current.imgScale.toFixed(4));
+      storyEl.style.setProperty('--l4-img-rot', current.imgRot.toFixed(2) + 'deg');
+      storyEl.style.setProperty('--l4-img-y', current.imgY.toFixed(2) + 'px');
+      storyEl.style.setProperty('--l4-inner-op', current.innerOp.toFixed(3));
+      storyEl.style.setProperty('--l4-inner-y', current.innerY.toFixed(2) + 'px');
+    }
+
+    function tick() {
+      rafId = 0;
+      computeTargets();
+
+      if (!initialized || reducedMotion) {
+        Object.assign(current, target);
+        initialized = true;
+        applyCssVars();
+        return;
+      }
+
+      const damping = 0.14;
+      let needsAnotherFrame = false;
+      const keys = Object.keys(current);
+      for (let i = 0; i < keys.length; i += 1) {
+        const k = keys[i];
+        const diff = target[k] - current[k];
+        if (Math.abs(diff) > 0.08 || ((k.endsWith('Op') || k === 'imgScale') && Math.abs(diff) > 0.002)) {
+          current[k] += diff * damping;
+          needsAnotherFrame = true;
+        } else {
+          current[k] = target[k];
+        }
+      }
+
+      applyCssVars();
+
+      if (needsAnotherFrame) {
+        rafId = requestAnimationFrame(tick);
+      }
     }
 
     function scheduleUpdate() {
-      if (rafPending) return;
-      rafPending = true;
-      requestAnimationFrame(updateStoryMotion);
+      if (rafId) return;
+      rafId = requestAnimationFrame(tick);
     }
 
-    updateStoryMotion();
+    tick();
     window.addEventListener('scroll', scheduleUpdate, { passive: true });
     document.addEventListener('scroll', scheduleUpdate, { passive: true, capture: true });
     window.addEventListener('resize', scheduleUpdate, { passive: true });
