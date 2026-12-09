@@ -1049,12 +1049,14 @@ var formatDateString = window.formatDateString || formatDateTime;
     }
 
     modalBody.innerHTML = `
-      <div style="font-size:18px;font-weight:900;margin-bottom:18px;padding-bottom:12px;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;letter-spacing:-0.2px;color:#111111;">
+      <div style="font-size:18px;font-weight:900;margin-bottom:18px;padding-bottom:12px;padding-right:44px;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;letter-spacing:-0.2px;color:#111111;">
         <span>${title}</span>
       </div>
       <div>${bodyHtml}</div>
     `;
     enhanceAdminModalSelects(modalBody);
+    const modalContent = document.getElementById('admin-modal-content');
+    if (modalContent) modalContent.scrollTop = 0;
     modal.style.display = 'flex';
     document.body.classList.add('modal-open');
     document.documentElement.classList.add('modal-open');
@@ -1074,9 +1076,21 @@ var formatDateString = window.formatDateString || formatDateTime;
   window.hideModal = hideModal;
   window.showModal = showModal;
 
+  let modalEventsBound = false;
   function setupModalEvents() {
+    if (modalEventsBound) return;
+    modalEventsBound = true;
+
+    // Resilient delegated click handler so close button works across all renders and scroll positions
+    document.addEventListener('click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('#admin-modal-close-btn')) {
+        e.preventDefault();
+        hideModal(null);
+      }
+    });
+
     const closeBtn = document.getElementById('admin-modal-close-btn');
-    if (closeBtn) closeBtn.onclick = () => hideModal(null);
+    if (closeBtn) closeBtn.onclick = (e) => { if (e) e.preventDefault(); hideModal(null); };
 
     const modal = document.getElementById('admin-modal');
     if (modal) {
@@ -3335,6 +3349,13 @@ var formatDateString = window.formatDateString || formatDateTime;
                         ? p.variants.reduce((acc, v) => acc + (v.stockQuantity || 0), 0)
                         : (p.stockQuantity || 50);
 
+                      const customVariants = (Array.isArray(p.variants) ? p.variants : []).filter(v =>
+                        v && (p.variants.length > 1 || (v.size && v.size.toLowerCase() !== 'standard') || (v.color && v.color.toLowerCase() !== 'default'))
+                      );
+                      const variantBadgeText = customVariants.length > 0
+                        ? `${customVariants.length} option${customVariants.length === 1 ? '' : 's'}: ${customVariants.slice(0, 3).map(v => [v.size, v.color].filter(Boolean).join('/')).join(', ')}${customVariants.length > 3 ? '…' : ''}`
+                        : '';
+
                       return `
                         <tr>
                           <td>
@@ -3342,11 +3363,13 @@ var formatDateString = window.formatDateString || formatDateTime;
                               <img src="${resolvedImg}" alt="${escapeHtml(p.name)}" style="width:42px;height:42px;object-fit:cover;border-radius:0px;border:1px solid #e2e8f0;background:#f8fafc;" onerror="this.onerror=null;this.src='${fallbackImg}';" />
                               <div>
                                 <strong style="display:block;font-size:14px;color:#111111;">${escapeHtml(p.name)}</strong>
-                                <div style="display:flex;align-items:center;gap:6px;margin-top:2px;">
+                                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px;">
                                   <span style="font-size:11px;color:#64748b;">${escapeHtml(p.slug || '')}</span>
+                                  ${p.brand ? `<span style="font-size:10px;font-weight:700;background:#111111;color:#ffffff;padding:1px 6px;">${escapeHtml(p.brand)}</span>` : ''}
                                   <span style="font-size:10px;font-weight:600;background:#f1f5f9;color:#475569;padding:1px 5px;border-radius:3px;border:1px solid #e2e8f0;">
                                     ${p.images && p.images.length > 0 ? `${p.images.length} photo${p.images.length === 1 ? '' : 's'}` : '1 photo'}
                                   </span>
+                                  ${variantBadgeText ? `<span style="font-size:10px;font-weight:600;background:#ecfdf5;color:#065f46;padding:1px 6px;border:1px solid #a7f3d0;">${escapeHtml(variantBadgeText)}</span>` : ''}
                                 </div>
                               </div>
                             </div>
@@ -3618,6 +3641,209 @@ var formatDateString = window.formatDateString || formatDateTime;
     });
   }
 
+  function buildVariantsSectionHtml(prefix, initialVariants) {
+    const customCount = (Array.isArray(initialVariants) ? initialVariants : []).filter(v =>
+      v && (
+        initialVariants.length > 1 ||
+        (v.size && v.size.toLowerCase() !== 'standard') ||
+        (v.color && v.color.toLowerCase() !== 'default')
+      )
+    ).length;
+
+    return `
+      <div class="l4-variant-box" id="${prefix}-variants-box">
+        <div class="l4-variant-head">
+          <div>
+            <label class="form-label" style="margin:0;font-size:12.5px;font-weight:800;color:#111111;">Sizes, Colors &amp; Variants (Optional)</label>
+            <div style="font-size:11px;color:#64748b;margin-top:2px;">Add rows for sized swimwear/wearables or multiple colors. Caps &amp; goggles can leave empty (auto one-size).</div>
+          </div>
+          <span id="${prefix}-variant-count-badge" class="badge" style="background:#111111;color:#ffffff;font-weight:700;">${customCount > 0 ? `${customCount} Option${customCount === 1 ? '' : 's'}` : 'One-Size Default'}</span>
+        </div>
+        <div class="l4-variant-presets">
+          <button type="button" id="${prefix}-var-add" class="btn" style="background:#111111;color:#ffffff;padding:6px 11px;font-size:11.5px;font-weight:700;">+ Add Size / Color Row</button>
+          <button type="button" id="${prefix}-var-preset-alpha" class="btn btn-outline" style="padding:5px 10px;font-size:11px;font-weight:600;">+ Preset: XS, S, M, L, XL</button>
+          <button type="button" id="${prefix}-var-preset-num" class="btn btn-outline" style="padding:5px 10px;font-size:11px;font-weight:600;">+ Preset: 26, 28, 30, 32, 34</button>
+        </div>
+        <div id="${prefix}-variant-rows"></div>
+        <div id="${prefix}-variant-stock-note" style="font-size:11px;color:#0f766e;font-weight:600;margin-top:4px;display:none;"></div>
+      </div>
+    `;
+  }
+
+  function bindAdminVariantsEditor({ prefix, stockInputEl, baseSkuGetter, salePriceGetter, initialVariants }) {
+    const rowsHost = document.getElementById(`${prefix}-variant-rows`);
+    const badgeEl = document.getElementById(`${prefix}-variant-count-badge`);
+    const stockNoteEl = document.getElementById(`${prefix}-variant-stock-note`);
+    const addBtn = document.getElementById(`${prefix}-var-add`);
+    const presetAlphaBtn = document.getElementById(`${prefix}-var-preset-alpha`);
+    const presetNumBtn = document.getElementById(`${prefix}-var-preset-num`);
+
+    const rawList = Array.isArray(initialVariants) ? initialVariants : [];
+    const hadCustomInitial = rawList.length > 1 || rawList.some(v =>
+      v && ((v.size && v.size.toLowerCase() !== 'standard') || (v.color && v.color.toLowerCase() !== 'default'))
+    );
+
+    const rows = hadCustomInitial
+      ? rawList.map(v => ({
+          variantId: v.variantId || '',
+          size: v.size || '',
+          color: v.color || '',
+          stockQuantity: v.stockQuantity !== undefined ? parseInt(v.stockQuantity, 10) : 0,
+          sku: v.sku || '',
+          saleRupees: v.salePricePaise && v.salePricePaise > 0 ? Math.round(v.salePricePaise / 100) : ''
+        }))
+      : [];
+
+    let dirty = false;
+
+    function syncStockSummary() {
+      if (!rowsHost) return;
+      if (badgeEl) {
+        badgeEl.textContent = rows.length > 0 ? `${rows.length} Option${rows.length === 1 ? '' : 's'}` : 'One-Size Default';
+      }
+      if (rows.length > 0) {
+        const sum = rows.reduce((acc, r) => acc + Math.max(0, parseInt(r.stockQuantity, 10) || 0), 0);
+        if (stockInputEl) {
+          stockInputEl.value = String(sum);
+          stockInputEl.readOnly = true;
+          stockInputEl.style.backgroundColor = '#f1f5f9';
+        }
+        if (stockNoteEl) {
+          stockNoteEl.style.display = 'block';
+          stockNoteEl.textContent = `Available Stock (${sum} units) is automatically summed from the ${rows.length} size/color option row(s) above.`;
+        }
+      } else {
+        if (stockInputEl) {
+          stockInputEl.readOnly = false;
+          stockInputEl.style.backgroundColor = '#ffffff';
+        }
+        if (stockNoteEl) stockNoteEl.style.display = 'none';
+      }
+    }
+
+    function render() {
+      if (!rowsHost) return;
+      if (rows.length === 0) {
+        rowsHost.innerHTML = `
+          <div style="padding:12px 14px;background:#ffffff;border:1px dashed #cbd5e1;font-size:12px;color:#64748b;line-height:1.45;">
+            Using default <strong>Standard / Default</strong> option. Click <strong>+ Add Size / Color Row</strong> or a size preset above whenever you need selectable sizes (e.g. M, L, XL) or colors (e.g. Orange, Black).
+          </div>
+        `;
+        syncStockSummary();
+        return;
+      }
+
+      const defaultSaleHint = salePriceGetter ? (salePriceGetter() || '') : '';
+      rowsHost.innerHTML = rows.map((r, idx) => `
+        <div class="l4-variant-row" data-var-idx="${idx}">
+          <div class="l4-variant-field">
+            <label>Size</label>
+            <input type="text" class="l4-var-size" data-idx="${idx}" value="${escapeHtml(r.size || '')}" placeholder="e.g. M / 30" />
+          </div>
+          <div class="l4-variant-field">
+            <label>Color</label>
+            <input type="text" class="l4-var-color" data-idx="${idx}" value="${escapeHtml(r.color || '')}" placeholder="e.g. Orange" />
+          </div>
+          <div class="l4-variant-field">
+            <label>Stock</label>
+            <input type="number" min="0" class="l4-var-stock" data-idx="${idx}" value="${Number.isFinite(Number(r.stockQuantity)) ? r.stockQuantity : 0}" />
+          </div>
+          <div class="l4-variant-field">
+            <label>Option SKU</label>
+            <input type="text" class="l4-var-sku" data-idx="${idx}" value="${escapeHtml(r.sku || '')}" placeholder="Auto SKU" />
+          </div>
+          <div class="l4-variant-field">
+            <label>Sale ₹ (Opt)</label>
+            <input type="number" min="1" step="1" class="l4-var-price" data-idx="${idx}" value="${escapeHtml(r.saleRupees || '')}" placeholder="${escapeHtml(defaultSaleHint || 'Base price')}" />
+          </div>
+          <button type="button" class="l4-variant-del" data-idx="${idx}" title="Remove option">✕</button>
+        </div>
+      `).join('');
+
+      rowsHost.querySelectorAll('.l4-var-size').forEach(inp => {
+        inp.oninput = () => { dirty = true; rows[Number(inp.dataset.idx)].size = inp.value; };
+      });
+      rowsHost.querySelectorAll('.l4-var-color').forEach(inp => {
+        inp.oninput = () => { dirty = true; rows[Number(inp.dataset.idx)].color = inp.value; };
+      });
+      rowsHost.querySelectorAll('.l4-var-stock').forEach(inp => {
+        inp.oninput = () => {
+          dirty = true;
+          rows[Number(inp.dataset.idx)].stockQuantity = Math.max(0, parseInt(inp.value, 10) || 0);
+          syncStockSummary();
+        };
+      });
+      rowsHost.querySelectorAll('.l4-var-sku').forEach(inp => {
+        inp.oninput = () => { dirty = true; rows[Number(inp.dataset.idx)].sku = inp.value; };
+      });
+      rowsHost.querySelectorAll('.l4-var-price').forEach(inp => {
+        inp.oninput = () => { dirty = true; rows[Number(inp.dataset.idx)].saleRupees = inp.value; };
+      });
+      rowsHost.querySelectorAll('.l4-variant-del').forEach(btn => {
+        btn.onclick = () => {
+          dirty = true;
+          rows.splice(Number(btn.dataset.idx), 1);
+          render();
+        };
+      });
+      syncStockSummary();
+    }
+
+    function addSizesPreset(sizeList) {
+      dirty = true;
+      const baseStock = stockInputEl ? Math.max(1, parseInt(stockInputEl.value, 10) || 5) : 5;
+      const firstColor = (rows[0] && rows[0].color) ? rows[0].color : '';
+      sizeList.forEach(sz => {
+        const already = rows.some(r => String(r.size || '').trim().toLowerCase() === sz.toLowerCase());
+        if (!already) {
+          rows.push({ size: sz, color: firstColor, stockQuantity: baseStock, sku: '', saleRupees: '' });
+        }
+      });
+      render();
+    }
+
+    if (addBtn) {
+      addBtn.onclick = () => {
+        dirty = true;
+        const seedQty = rows.length === 0 && stockInputEl ? Math.max(0, parseInt(stockInputEl.value, 10) || 1) : 5;
+        rows.push({ size: '', color: '', stockQuantity: seedQty, sku: '', saleRupees: '' });
+        render();
+      };
+    }
+    if (presetAlphaBtn) presetAlphaBtn.onclick = () => addSizesPreset(['XS', 'S', 'M', 'L', 'XL']);
+    if (presetNumBtn) presetNumBtn.onclick = () => addSizesPreset(['26', '28', '30', '32', '34']);
+
+    render();
+
+    return {
+      isDirty: () => dirty,
+      hadCustomInitial: () => hadCustomInitial,
+      getVariantsPayload: () => {
+        if (!rows.length) {
+          return hadCustomInitial && dirty ? [] : undefined;
+        }
+        const baseSku = baseSkuGetter ? (baseSkuGetter() || 'L4-PROD').trim() : 'L4-PROD';
+        return rows.map((r, i) => {
+          const size = String(r.size || '').trim();
+          const color = String(r.color || '').trim();
+          if (!size && !color) {
+            throw new Error(`Please enter a Size or Color for option row #${i + 1} (or remove empty rows).`);
+          }
+          const customSale = parseFloat(r.saleRupees);
+          const suffix = [size, color].filter(Boolean).join('-').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+          return {
+            ...(r.variantId ? { variantId: r.variantId } : {}),
+            size,
+            color,
+            sku: String(r.sku || '').trim() || (suffix ? `${baseSku}-${suffix}` : `${baseSku}-${i + 1}`),
+            stockQuantity: Math.max(0, parseInt(r.stockQuantity, 10) || 0),
+            ...(Number.isFinite(customSale) && customSale > 0 ? { salePricePaise: Math.round(customSale * 100) } : {})
+          };
+        });
+      }
+    };
+  }
+
   window.openEditProductModal = async function (productId) {
     const p = (window.currentProducts || []).find(it => it.id === productId || it._id === productId);
     if (!p) {
@@ -3711,6 +3937,10 @@ var formatDateString = window.formatDateString || formatDateTime;
 
         <div class="form-row">
           <div class="form-group" style="flex:1;">
+            <label class="form-label">Brand (Optional)</label>
+            <input type="text" id="edit-prod-brand" class="form-input" list="l4-brand-datalist" value="${escapeHtml(p.brand || '')}" placeholder="e.g. SURGE, Arena, Mad Wave, Taupoc" />
+          </div>
+          <div class="form-group" style="flex:1;">
             <label class="form-label">Storefront Status</label>
             <select id="edit-prod-status" class="form-select">
               <option value="published" ${p.isPublished !== false ? 'selected' : ''}>Published (Active in Storefront)</option>
@@ -3718,12 +3948,15 @@ var formatDateString = window.formatDateString || formatDateTime;
             </select>
           </div>
         </div>
+        <datalist id="l4-brand-datalist">${buildAdminBrandOptionsHtml()}</datalist>
 
         <div class="form-group">
           <label class="form-label">Product Tagline / Short Description</label>
           <input type="text" id="edit-prod-short-desc" class="form-input" value="${escapeHtml(p.shortDescription || '')}" placeholder="e.g. Pool-tested performance" />
           <div style="font-size:11px;color:#64748b;margin-top:3px;">Displayed directly below the product title on product detail and catalog pages</div>
         </div>
+
+        ${buildVariantsSectionHtml('edit-prod', p.variants)}
 
         <!-- Product Image Gallery & Order Management Section -->
         <div class="form-group" style="background:#f8fafc;padding:16px;border:1px solid #cbd5e1;margin-bottom:18px;">
@@ -3804,6 +4037,14 @@ var formatDateString = window.formatDateString || formatDateTime;
     }
 
     renderGalleryList();
+
+    const editVariantsCtrl = bindAdminVariantsEditor({
+      prefix: 'edit-prod',
+      stockInputEl: document.getElementById('edit-prod-stock'),
+      baseSkuGetter: () => p.sku || p.id,
+      salePriceGetter: () => document.getElementById('edit-prod-sale')?.value?.trim() || '',
+      initialVariants: p.variants
+    });
 
     bindSubcategoryDropdown({
       catSelectEl: document.getElementById('edit-prod-cat'),
@@ -3914,9 +4155,11 @@ var formatDateString = window.formatDateString || formatDateTime;
         const regularPrice = parseFloat(document.getElementById('edit-prod-regular').value);
         const saleVal = document.getElementById('edit-prod-sale').value.trim();
         const salePrice = saleVal ? parseFloat(saleVal) : null;
-        const stockQuantity = parseInt(document.getElementById('edit-prod-stock').value, 10);
+        const stockRaw = parseInt(document.getElementById('edit-prod-stock').value, 10);
+        const stockQuantity = Number.isFinite(stockRaw) && stockRaw >= 0 ? stockRaw : 0;
         const name = document.getElementById('edit-prod-name').value.trim();
         const category = document.getElementById('edit-prod-cat').value;
+        const brand = (document.getElementById('edit-prod-brand')?.value || '').trim();
         const isPublished = document.getElementById('edit-prod-status').value === 'published';
         const shortDescription = document.getElementById('edit-prod-short-desc').value.trim();
         const description = editDescInput ? editDescInput.value.trim() : '';
@@ -3984,10 +4227,20 @@ var formatDateString = window.formatDateString || formatDateTime;
             isPrimary: i === 0
           }));
 
+          let variantsPayload;
+          try {
+            variantsPayload = editVariantsCtrl.getVariantsPayload();
+          } catch (vErr) {
+            if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save Product & Gallery Order'; }
+            showToast(vErr.message, 'error');
+            return;
+          }
+
           const subcatVal = (document.getElementById('edit-prod-subcat')?.value || '').trim();
           const patchPayload = {
             name,
             category,
+            brand,
             subcategory: subcatVal || null,
             regularPrice,
             salePrice,
@@ -3997,6 +4250,10 @@ var formatDateString = window.formatDateString || formatDateTime;
             description,
             images: formattedImages
           };
+          if (variantsPayload !== undefined) {
+            patchPayload.variants = variantsPayload;
+            patchPayload.hasVariants = variantsPayload.length > 0;
+          }
           if (formattedImages.length > 0) {
             patchPayload.imageUrl = formattedImages[0].url;
           }
@@ -4080,10 +4337,19 @@ var formatDateString = window.formatDateString || formatDateTime;
           </div>
         </div>
 
-        <div class="form-group">
-          <label class="form-label" style="font-weight:700;">Short Tagline / Subtitle <span style="color:#dc2626;">*</span></label>
-          <input type="text" id="new-prod-short-desc" class="form-input" placeholder="e.g. Pool-tested resistance paddles for upper-body stroke strength" required minlength="3" />
+        <div class="form-row">
+          <div class="form-group" style="flex:1;">
+            <label class="form-label">Brand (Optional)</label>
+            <input type="text" id="new-prod-brand" class="form-input" list="l4-brand-datalist" placeholder="e.g. SURGE, Arena, Mad Wave, Taupoc" />
+          </div>
+          <div class="form-group" style="flex:1;">
+            <label class="form-label" style="font-weight:700;">Short Tagline / Subtitle <span style="color:#dc2626;">*</span></label>
+            <input type="text" id="new-prod-short-desc" class="form-input" placeholder="e.g. Pool-tested racing suit" required minlength="3" />
+          </div>
         </div>
+        <datalist id="l4-brand-datalist">${buildAdminBrandOptionsHtml()}</datalist>
+
+        ${buildVariantsSectionHtml('new-prod', [])}
 
         <div class="form-group" id="group-new-prod-desc">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
@@ -4177,6 +4443,14 @@ var formatDateString = window.formatDateString || formatDateTime;
     }
 
     renderNewGalleryList();
+
+    const newVariantsCtrl = bindAdminVariantsEditor({
+      prefix: 'new-prod',
+      stockInputEl: document.getElementById('new-prod-stock'),
+      baseSkuGetter: () => document.getElementById('new-prod-sku')?.value?.trim() || 'L4-PROD',
+      salePriceGetter: () => document.getElementById('new-prod-sale-price')?.value?.trim() || '',
+      initialVariants: []
+    });
 
     bindSubcategoryDropdown({
       catSelectEl: document.getElementById('new-prod-category'),
@@ -4305,7 +4579,8 @@ var formatDateString = window.formatDateString || formatDateTime;
         const shortDescription = document.getElementById('new-prod-short-desc').value.trim();
         const description = newDescInput ? newDescInput.value.trim() : '';
         const featuresText = document.getElementById('new-prod-features').value;
-        const stockQty = parseInt(document.getElementById('new-prod-stock').value, 10) || 50;
+        const parsedStockQty = parseInt(document.getElementById('new-prod-stock').value, 10);
+        const stockQty = Number.isFinite(parsedStockQty) && parsedStockQty >= 0 ? parsedStockQty : 50;
         const isPublished = document.getElementById('new-prod-published').checked;
 
         if (!name || name.length < 3) {
@@ -4397,10 +4672,21 @@ var formatDateString = window.formatDateString || formatDateTime;
         const features = featuresText.split('\n').map(f => f.trim()).filter(Boolean);
 
         const subcatVal = (document.getElementById('new-prod-subcategory')?.value || '').trim();
+        const brandVal = (document.getElementById('new-prod-brand')?.value || '').trim();
+        let newVariantsPayload;
+        try {
+          newVariantsPayload = newVariantsCtrl.getVariantsPayload();
+        } catch (vErr) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Save & Publish';
+          showToast(vErr.message, 'error');
+          return;
+        }
         submitBtn.textContent = 'Saving to Database...';
         const productPayload = {
           name,
           sku: sku || undefined,
+          brand: brandVal || undefined,
           category,
           categorySlug: category,
           subcategory: subcatVal || undefined,
@@ -4412,7 +4698,8 @@ var formatDateString = window.formatDateString || formatDateTime;
           images: formattedImages,
           imageUrl: formattedImages[0].url,
           stockQuantity: stockQty,
-          isPublished
+          isPublished,
+          ...(newVariantsPayload && newVariantsPayload.length > 0 ? { variants: newVariantsPayload, hasVariants: true } : {})
         };
 
         const createRes = await window.lane4ApiRequest('/admin/products', {
@@ -5434,6 +5721,241 @@ var formatDateString = window.formatDateString || formatDateTime;
   }
 
   // --- SETTINGS ---
+  const DEFAULT_ADMIN_BRAND_SUGGESTIONS = ['SURGE', 'Arena', 'Speedo', 'TYR', 'Mad Wave', 'FINIS', 'Taupoc'];
+  let cachedAdminShowcaseBrands = null;
+
+  function buildAdminBrandOptionsHtml() {
+    const names = new Set(DEFAULT_ADMIN_BRAND_SUGGESTIONS);
+    if (Array.isArray(cachedAdminShowcaseBrands)) {
+      cachedAdminShowcaseBrands.forEach(b => {
+        if (b && b.name) names.add(String(b.name).trim());
+      });
+    }
+    return Array.from(names).filter(Boolean).map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
+  }
+
+  function syncAdminBrandDatalists(brands) {
+    if (Array.isArray(brands) && brands.length) {
+      cachedAdminShowcaseBrands = brands;
+    }
+    const optsHtml = buildAdminBrandOptionsHtml();
+    document.querySelectorAll('datalist#l4-brand-datalist').forEach(dl => {
+      dl.innerHTML = optsHtml;
+    });
+  }
+
+  if (typeof window !== 'undefined' && typeof window.lane4ApiRequest === 'function') {
+    setTimeout(() => {
+      window.lane4ApiRequest('/config/public').then(res => {
+        const b = res && res.data && res.data.store && res.data.store.showcase && res.data.store.showcase.brands;
+        if (Array.isArray(b) && b.length) syncAdminBrandDatalists(b);
+      }).catch(() => {});
+    }, 300);
+  }
+
+  function toAdminSlugStr(val) {
+    return String(val || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+  }
+
+  async function uploadAdminShowcaseAsset(file, urlInput, previewImg) {
+    if (!file) return;
+    try {
+      showToast('Uploading showcase image...', 'info');
+      const fd = new FormData();
+      fd.append('image', file);
+      const upRes = await window.lane4ApiRequest('/admin/uploads/image', { method: 'POST', body: fd });
+      const uploadedUrl = upRes && upRes.data && (upRes.data.secureUrl || upRes.data.url);
+      if (uploadedUrl) {
+        if (urlInput) urlInput.value = uploadedUrl;
+        if (previewImg) previewImg.src = resolveAdminAsset(uploadedUrl);
+        showToast('Image uploaded! Click "Save Showcase & Founder Media" to publish.', 'info');
+      }
+    } catch (err) {
+      showToast(`Upload failed: ${err.message}`, 'error');
+    }
+  }
+
+  function renderAdminHeroSlideRow(sl, idx) {
+    const s = sl || {};
+    const imgUrl = s.imageUrl || '6424266ea05809dff501d86e/lane4-E9PJO_vL3E8-1600.jpg';
+    return `
+      <div class="l4-cms-row" data-cms-hero-row style="border:1px solid #cbd5e1;background:#ffffff;padding:12px;margin-bottom:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid #e2e8f0;">
+          <strong style="font-size:12px;color:#111111;">Slide #${idx + 1}</strong>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <label style="font-size:11px;display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:#475569;">
+              <input type="checkbox" data-hero-field="alignRight" ${s.alignRight ? 'checked' : ''} /> Focus Image Right
+            </label>
+            <button type="button" class="btn btn-outline" data-cms-remove style="padding:3px 9px;font-size:11px;color:#dc2626;border-color:#fca5a5;">Remove</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+          <img data-cms-preview src="${escapeHtml(resolveAdminAsset(imgUrl))}" alt="Slide" style="width:96px;height:54px;object-fit:cover;border:1px solid #cbd5e1;background:#f8fafc;" />
+          <div style="flex:1;min-width:200px;">
+            <input type="file" data-cms-file accept="image/png,image/jpeg,image/webp,image/svg+xml" style="font-size:11px;width:100%;margin-bottom:4px;" />
+            <input type="text" data-hero-field="imageUrl" data-cms-url value="${escapeHtml(imgUrl)}" class="form-input" placeholder="Banner Image Path / URL" style="font-size:11.5px;" />
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:8px;margin-bottom:8px;">
+          <input type="text" data-hero-field="badge" value="${escapeHtml(s.badge || '')}" class="form-input" placeholder="Badge (e.g. NEW ARRIVAL · 20% OFF)" style="font-size:12px;" />
+          <input type="text" data-hero-field="productSlug" value="${escapeHtml(s.productSlug || '')}" class="form-input" placeholder="Linked Product Slug (optional)" style="font-size:12px;" />
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:8px;margin-bottom:8px;">
+          <textarea data-hero-field="title" rows="2" class="form-textarea" placeholder="Hero Title (supports new line)" style="font-size:12px;">${escapeHtml(s.title || '')}</textarea>
+          <textarea data-hero-field="subtitle" rows="2" class="form-textarea" placeholder="Subtitle / Description" style="font-size:12px;">${escapeHtml(s.subtitle || '')}</textarea>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(160px, 1fr));gap:8px;margin-bottom:6px;">
+          <input type="text" data-hero-field="primaryText" value="${escapeHtml(s.primaryText || '')}" class="form-input" placeholder="Primary Button Text" style="font-size:11.5px;" />
+          <input type="text" data-hero-field="primaryHref" value="${escapeHtml(s.primaryHref || 'shop.html')}" class="form-input" placeholder="Primary Link (e.g. shop.html)" style="font-size:11.5px;" />
+          <input type="text" data-hero-field="secondaryText" value="${escapeHtml(s.secondaryText || '')}" class="form-input" placeholder="Secondary Button Text" style="font-size:11.5px;" />
+          <input type="text" data-hero-field="secondaryHref" value="${escapeHtml(s.secondaryHref || '')}" class="form-input" placeholder="Secondary Link" style="font-size:11.5px;" />
+        </div>
+        <input type="text" data-hero-field="ticker" value="${escapeHtml(s.ticker || '')}" class="form-input" placeholder="Sale Ticker Bar Text (shown below banner)" style="font-size:11.5px;" />
+      </div>
+    `;
+  }
+
+  function renderAdminCategoryCardRow(card, idx) {
+    const c = card || {};
+    const imgUrl = c.imageUrl || '6424266ea05809dff501d86e/lane4-swimwear-800.jpg';
+    return `
+      <div class="l4-cms-row" data-cms-card-row style="border:1px solid #cbd5e1;background:#ffffff;padding:12px;margin-bottom:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+          <strong style="font-size:12px;color:#111111;">Card #${idx + 1}</strong>
+          <button type="button" class="btn btn-outline" data-cms-remove style="padding:3px 9px;font-size:11px;color:#dc2626;border-color:#fca5a5;">Remove</button>
+        </div>
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+          <img data-cms-preview src="${escapeHtml(resolveAdminAsset(imgUrl))}" alt="Category Card" style="width:54px;height:66px;object-fit:cover;border:1px solid #cbd5e1;background:#f8fafc;" />
+          <div style="flex:1;min-width:190px;">
+            <input type="file" data-cms-file accept="image/png,image/jpeg,image/webp,image/svg+xml" style="font-size:11px;width:100%;margin-bottom:4px;" />
+            <input type="text" data-card-field="imageUrl" data-cms-url value="${escapeHtml(imgUrl)}" class="form-input" placeholder="Card Image Path / URL" style="font-size:11.5px;" />
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:8px;">
+          <input type="text" data-card-field="title" value="${escapeHtml(c.title || '')}" class="form-input" placeholder="Card Title (e.g. Swimwear Collection)" style="font-size:12px;" />
+          <input type="text" data-card-field="categorySlug" list="l4-settings-cat-datalist" value="${escapeHtml(c.categorySlug || '')}" class="form-input" placeholder="Category Slug / URL (e.g. swimwear)" style="font-size:12px;" />
+          <input type="text" data-card-field="ctaText" value="${escapeHtml(c.ctaText || 'Shop')}" class="form-input" placeholder="Button Label (Shop)" style="font-size:12px;" />
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAdminBrandRow(brand, idx) {
+    const b = brand || {};
+    const logoUrl = b.logo || '6424266ea05809dff501d86e/lane4-logo.png';
+    return `
+      <div class="l4-cms-row" data-cms-brand-row style="border:1px solid #cbd5e1;background:#ffffff;padding:12px;margin-bottom:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+          <strong style="font-size:12px;color:#111111;">Brand #${idx + 1}</strong>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <label style="font-size:11px;display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:#0f766e;font-weight:700;">
+              <input type="checkbox" data-brand-field="stocked" ${b.stocked ? 'checked' : ''} /> Show "In Stock" Badge
+            </label>
+            <button type="button" class="btn btn-outline" data-cms-remove style="padding:3px 9px;font-size:11px;color:#dc2626;border-color:#fca5a5;">Remove</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+          <img data-cms-preview src="${escapeHtml(resolveAdminAsset(logoUrl))}" alt="Brand Logo" style="width:72px;height:44px;object-fit:contain;padding:4px;border:1px solid #cbd5e1;background:#ffffff;" />
+          <div style="flex:1;min-width:190px;">
+            <input type="file" data-cms-file accept="image/png,image/jpeg,image/webp,image/svg+xml" style="font-size:11px;width:100%;margin-bottom:4px;" />
+            <input type="text" data-brand-field="logo" data-cms-url value="${escapeHtml(logoUrl)}" class="form-input" placeholder="Logo Image Path / URL" style="font-size:11.5px;" />
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:8px;">
+          <input type="text" data-brand-field="name" value="${escapeHtml(b.name || '')}" class="form-input" placeholder="Brand Name (e.g. Taupoc)" style="font-size:12px;" />
+          <input type="text" data-brand-field="slug" value="${escapeHtml(b.slug || '')}" class="form-input" placeholder="URL Slug (auto if blank)" style="font-size:12px;" />
+          <input type="text" data-brand-field="keyword" value="${escapeHtml(b.keyword || '')}" class="form-input" placeholder="Match Keyword (optional)" style="font-size:12px;" />
+        </div>
+      </div>
+    `;
+  }
+
+  function bindShowcaseRepeater(listEl, addBtnEl, rowFactory, rowSelector, options = {}) {
+    if (!listEl) return;
+    const { countEl, countLabel = 'items', focusSelector = 'input[type="text"], textarea', rowTitlePrefix = 'Item' } = options;
+
+    function refreshRowMeta() {
+      const rows = Array.from(listEl.querySelectorAll(rowSelector));
+      if (countEl) {
+        countEl.textContent = `${rows.length} ${countLabel}`;
+      }
+      rows.forEach((row, idx) => {
+        const titleEl = row.querySelector('strong');
+        if (titleEl && rowTitlePrefix) titleEl.textContent = `${rowTitlePrefix} #${idx + 1}`;
+      });
+    }
+
+    listEl.addEventListener('click', (e) => {
+      const rem = e.target.closest('[data-cms-remove]');
+      if (!rem) return;
+      const rows = listEl.querySelectorAll(rowSelector);
+      if (rows.length <= 1) {
+        showToast('At least one item must remain.', 'error');
+        return;
+      }
+      const row = rem.closest(rowSelector);
+      if (row) row.remove();
+      refreshRowMeta();
+    });
+
+    listEl.addEventListener('input', (e) => {
+      if (!e.target.matches('[data-cms-url]')) return;
+      const row = e.target.closest(rowSelector);
+      const prev = row ? row.querySelector('[data-cms-preview]') : null;
+      if (prev && e.target.value.trim()) {
+        prev.src = resolveAdminAsset(e.target.value.trim());
+      }
+    });
+
+    listEl.addEventListener('change', async (e) => {
+      if (!e.target.matches('[data-cms-file]')) return;
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const row = e.target.closest(rowSelector);
+      const urlInput = row ? row.querySelector('[data-cms-url]') : null;
+      const prev = row ? row.querySelector('[data-cms-preview]') : null;
+      try {
+        await uploadAdminShowcaseAsset(file, urlInput, prev);
+      } finally {
+        e.target.value = '';
+      }
+    });
+
+    if (addBtnEl) {
+      addBtnEl.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const detailsEl = addBtnEl.closest('details');
+        if (detailsEl) detailsEl.open = true;
+        const idx = listEl.querySelectorAll(rowSelector).length;
+        listEl.insertAdjacentHTML('beforeend', rowFactory({}, idx));
+        refreshRowMeta();
+        const newRow = listEl.lastElementChild;
+        if (newRow) {
+          newRow.style.borderColor = '#111111';
+          newRow.style.boxShadow = '0 0 0 2px rgba(17,17,17,0.14)';
+          newRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const focusEl = newRow.querySelector(focusSelector);
+          if (focusEl) setTimeout(() => { try { focusEl.focus(); } catch (_) {} }, 120);
+        }
+      };
+    }
+
+    return { refreshRowMeta };
+  }
+
+  function readShowcaseList(listEl, rowSelector, fieldAttr, mapper) {
+    if (!listEl) return [];
+    return Array.from(listEl.querySelectorAll(rowSelector)).map(row => {
+      const obj = {};
+      row.querySelectorAll(`[${fieldAttr}]`).forEach(el => {
+        const key = el.getAttribute(fieldAttr);
+        obj[key] = el.type === 'checkbox' ? Boolean(el.checked) : String(el.value || '').trim();
+      });
+      return mapper(obj);
+    }).filter(Boolean);
+  }
+
   async function loadSettings() {
     const container = document.getElementById('view-settings');
     if (!container) return;
@@ -5443,12 +5965,16 @@ var formatDateString = window.formatDateString || formatDateTime;
     showTopLoader();
 
     try {
-      const payRes = await window.lane4ApiRequest('/store/payment-settings').catch(() => window.lane4ApiRequest('/admin/store/payment-settings'));
-      const shipRes = await window.lane4ApiRequest('/shipping/settings');
-      const storeRes = await window.lane4ApiRequest('/admin/store/settings').catch(() => null);
+      const [payRes, shipRes, storeRes, catRes] = await Promise.all([
+        window.lane4ApiRequest('/store/payment-settings').catch(() => window.lane4ApiRequest('/admin/store/payment-settings')),
+        window.lane4ApiRequest('/shipping/settings'),
+        window.lane4ApiRequest('/admin/store/settings').catch(() => null),
+        window.lane4ApiRequest('/categories').catch(() => null)
+      ]);
       const p = (payRes && payRes.data) || {};
       const s = (shipRes && shipRes.data) || {};
       const st = (storeRes && storeRes.data) || {};
+      const liveCats = (catRes && Array.isArray(catRes.data) && catRes.data) || [];
 
       const freeThresh = Math.round((s.freeShippingThresholdPaise || 99900) / 100);
       const stdRate = Math.round((s.standardRatePaise || 9900) / 100);
@@ -5456,8 +5982,24 @@ var formatDateString = window.formatDateString || formatDateTime;
       const sp = sc.spotlight || {};
       const sr = sc.story || {};
       const fList = Array.isArray(sc.founders) ? sc.founders : [];
+      const heroSlidesList = Array.isArray(sc.heroSlides) && sc.heroSlides.length ? sc.heroSlides : [];
+      const catCardsList = Array.isArray(sc.categoryCards) && sc.categoryCards.length ? sc.categoryCards : [];
+      const brandsList = Array.isArray(sc.brands) && sc.brands.length ? sc.brands : [];
+      syncAdminBrandDatalists(brandsList);
       const f0 = fList[0] || { name: 'Yash Gulhane', role: 'Founder', bio: 'International medalist swimmer and B.Tech Engineer.', imageUrl: '6424266ea05809dff501d86e/Yash-640w.jpeg' };
       const f1 = fList[1] || { name: 'Riddhi Parmar', role: 'Co-Founder', bio: 'International Masters medalist Swimmer , MBA in Finance and swim coach at VIBGYOR World Academy.', imageUrl: '6424266ea05809dff501d86e/lane4-mVXZfwNkZ68-640x960.jpg' };
+      const catSlugOptions = Array.from(new Set([
+        'swimwear',
+        'racing-suits',
+        'swimming-goggles',
+        'goggles',
+        'racing-cap',
+        'racing-caps',
+        'accessories',
+        'training-gear',
+        'combos',
+        ...liveCats.map(c => c.slug).filter(Boolean)
+      ])).map(sl => `<option value="${escapeHtml(sl)}"></option>`).join('');
 
       container.innerHTML = `
         <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 340px), 1fr));gap:24px;">
@@ -5737,7 +6279,7 @@ var formatDateString = window.formatDateString || formatDateTime;
               </div>
               <div>
                 <div class="card-title" style="font-size:16px;font-weight:900;color:#111111;">Storefront Showcase &amp; Founder Media</div>
-                <div style="font-size:12px;color:#64748b;">Edit the Surge Swim spotlight, Our Story feature photo/copy, and About page Founder cards cleanly without touching code</div>
+                <div style="font-size:12px;color:#64748b;">Manage Homepage Hero Slides, Category Cards, Storefront Brands &amp; Logos, Spotlight, Our Story &amp; Founder cards without code edits</div>
               </div>
             </div>
             <span class="badge badge-verified" style="font-size:10px;font-weight:800;letter-spacing:0.5px;">LIVE SYNCED</span>
@@ -5862,6 +6404,53 @@ var formatDateString = window.formatDateString || formatDateTime;
                   </div>
                 </div>
               </div>
+
+              <datalist id="l4-settings-cat-datalist">${catSlugOptions}</datalist>
+
+              <!-- Homepage Category Cards ("Gear for Every Lane") -->
+              <details open style="border:1.5px solid #e2e8f0;background:#f8fafc;padding:14px 16px;margin-bottom:16px;">
+                <summary style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#111111;">
+                  <span>Homepage Category Cards ("Gear for Every Lane" — <span id="cms-cards-count">${catCardsList.length} cards</span>)</span>
+                  <span style="font-size:11px;font-weight:600;color:#64748b;text-transform:none;">Click to collapse / expand</span>
+                </summary>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 0;">
+                  <div style="font-size:11.5px;color:#64748b;flex:1;min-width:200px;">Configure images, titles, and category links on the homepage. Click "+ Add Category Card" and then Save below.</div>
+                  <button type="button" id="btn-add-cms-cat-card" class="btn btn-outline" style="padding:6px 12px;font-size:11.5px;font-weight:700;">+ Add Category Card</button>
+                </div>
+                <div id="cms-category-cards-list">
+                  ${catCardsList.map((card, i) => renderAdminCategoryCardRow(card, i)).join('')}
+                </div>
+              </details>
+
+              <!-- Storefront Brands & Logos Showcase -->
+              <details open style="border:1.5px solid #e2e8f0;background:#f8fafc;padding:14px 16px;margin-bottom:16px;">
+                <summary style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#111111;">
+                  <span>Storefront Brands &amp; Logos (Navbar &amp; Search — <span id="cms-brands-count">${brandsList.length} brands</span>)</span>
+                  <span style="font-size:11px;font-weight:600;color:#64748b;text-transform:none;">Click to collapse / expand</span>
+                </summary>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 0;">
+                  <div style="font-size:11.5px;color:#64748b;flex:1;min-width:200px;">Add or update swim brands (e.g. Taupoc, SURGE, Arena). Enter a Brand Name and click Save below.</div>
+                  <button type="button" id="btn-add-cms-brand" class="btn btn-outline" style="padding:6px 12px;font-size:11.5px;font-weight:700;">+ Add Brand</button>
+                </div>
+                <div id="cms-brands-list">
+                  ${brandsList.map((b, i) => renderAdminBrandRow(b, i)).join('')}
+                </div>
+              </details>
+
+              <!-- Homepage Hero Carousel Slides -->
+              <details style="border:1.5px solid #e2e8f0;background:#f8fafc;padding:14px 16px;margin-bottom:18px;">
+                <summary style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#111111;">
+                  <span>Homepage Hero Carousel Slides (<span id="cms-hero-count">${heroSlidesList.length} slides</span>)</span>
+                  <span style="font-size:11px;font-weight:600;color:#64748b;text-transform:none;">Click to expand</span>
+                </summary>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 0;">
+                  <div style="font-size:11.5px;color:#64748b;flex:1;min-width:200px;">Customize homepage top carousel banners, badges, headlines, CTA links, and bottom sale ticker copy.</div>
+                  <button type="button" id="btn-add-cms-hero-slide" class="btn btn-outline" style="padding:6px 12px;font-size:11.5px;font-weight:700;">+ Add Hero Slide</button>
+                </div>
+                <div id="cms-hero-slides-list">
+                  ${heroSlidesList.map((sl, i) => renderAdminHeroSlideRow(sl, i)).join('')}
+                </div>
+              </details>
 
               <button type="submit" id="btn-save-showcase" class="btn" style="background:#111111;color:#ffffff;padding:12px 24px;font-size:13.5px;font-weight:800;border-radius:0px;letter-spacing:0.3px;cursor:pointer;">Save Showcase &amp; Founder Media</button>
             </form>
@@ -6090,7 +6679,7 @@ var formatDateString = window.formatDateString || formatDateTime;
         };
       }
 
-      // Showcase & Founder Media image uploaders + save handler
+      // Showcase & Founder Media image uploaders + repeatable CMS bindings + save handler
       [
         ['upload-sc-spot-img', 'set-sc-spot-img', 'preview-sc-spot-img'],
         ['upload-sc-story-img', 'set-sc-story-img', 'preview-sc-story-img'],
@@ -6110,18 +6699,7 @@ var formatDateString = window.formatDateString || formatDateTime;
             const file = fileEl.files && fileEl.files[0];
             if (!file) return;
             try {
-              showToast('Uploading showcase image...', 'info');
-              const fd = new FormData();
-              fd.append('image', file);
-              const upRes = await window.lane4ApiRequest('/admin/uploads/image', { method: 'POST', body: fd });
-              const uploadedUrl = upRes && upRes.data && (upRes.data.secureUrl || upRes.data.url);
-              if (uploadedUrl) {
-                if (urlEl) urlEl.value = uploadedUrl;
-                if (prevEl) prevEl.src = resolveAdminAsset(uploadedUrl);
-                showToast('Image uploaded! Click "Save Showcase & Founder Media" to publish.', 'info');
-              }
-            } catch (err) {
-              showToast(`Upload failed: ${err.message}`, 'error');
+              await uploadAdminShowcaseAsset(file, urlEl, prevEl);
             } finally {
               fileEl.value = '';
             }
@@ -6129,13 +6707,107 @@ var formatDateString = window.formatDateString || formatDateTime;
         }
       });
 
+      const cmsHeroListEl = document.getElementById('cms-hero-slides-list');
+      const cmsCardsListEl = document.getElementById('cms-category-cards-list');
+      const cmsBrandsListEl = document.getElementById('cms-brands-list');
+      const heroRepeaterCtrl = bindShowcaseRepeater(cmsHeroListEl, document.getElementById('btn-add-cms-hero-slide'), renderAdminHeroSlideRow, '[data-cms-hero-row]', {
+        countEl: document.getElementById('cms-hero-count'),
+        countLabel: 'slides',
+        focusSelector: '[data-hero-field="badge"]',
+        rowTitlePrefix: 'Slide'
+      });
+      const cardsRepeaterCtrl = bindShowcaseRepeater(cmsCardsListEl, document.getElementById('btn-add-cms-cat-card'), renderAdminCategoryCardRow, '[data-cms-card-row]', {
+        countEl: document.getElementById('cms-cards-count'),
+        countLabel: 'cards',
+        focusSelector: '[data-card-field="title"]',
+        rowTitlePrefix: 'Card'
+      });
+      const brandsRepeaterCtrl = bindShowcaseRepeater(cmsBrandsListEl, document.getElementById('btn-add-cms-brand'), renderAdminBrandRow, '[data-cms-brand-row]', {
+        countEl: document.getElementById('cms-brands-count'),
+        countLabel: 'brands',
+        focusSelector: '[data-brand-field="name"]',
+        rowTitlePrefix: 'Brand'
+      });
+
       const showcaseForm = document.getElementById('lane4-settings-showcase-form');
       if (showcaseForm) {
         showcaseForm.onsubmit = async (e) => {
           e.preventDefault();
+          // Validate non-empty Brand Names and Category Card Titles so blank newly added rows aren't silently dropped
+          if (cmsBrandsListEl) {
+            const brandRows = Array.from(cmsBrandsListEl.querySelectorAll('[data-cms-brand-row]'));
+            for (let i = 0; i < brandRows.length; i++) {
+              const nameEl = brandRows[i].querySelector('[data-brand-field="name"]');
+              if (nameEl && !nameEl.value.trim()) {
+                const detailsEl = cmsBrandsListEl.closest('details');
+                if (detailsEl) detailsEl.open = true;
+                nameEl.style.borderColor = '#dc2626';
+                nameEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                nameEl.focus();
+                showToast(`Please enter a Brand Name for Brand #${i + 1} (or remove the blank row).`, 'error');
+                return;
+              }
+              if (nameEl) nameEl.style.borderColor = '';
+            }
+          }
+          if (cmsCardsListEl) {
+            const cardRows = Array.from(cmsCardsListEl.querySelectorAll('[data-cms-card-row]'));
+            for (let i = 0; i < cardRows.length; i++) {
+              const titleEl = cardRows[i].querySelector('[data-card-field="title"]');
+              if (titleEl && !titleEl.value.trim()) {
+                const detailsEl = cmsCardsListEl.closest('details');
+                if (detailsEl) detailsEl.open = true;
+                titleEl.style.borderColor = '#dc2626';
+                titleEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                titleEl.focus();
+                showToast(`Please enter a Title for Category Card #${i + 1} (or remove the blank row).`, 'error');
+                return;
+              }
+              if (titleEl) titleEl.style.borderColor = '';
+            }
+          }
           const btn = document.getElementById('btn-save-showcase');
           if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
           try {
+            const nextHeroSlides = readShowcaseList(cmsHeroListEl, '[data-cms-hero-row]', 'data-hero-field', (obj) => {
+              if (!obj.title && !obj.imageUrl) return null;
+              return {
+                badge: obj.badge || '',
+                title: obj.title || 'Own your lane.',
+                subtitle: obj.subtitle || '',
+                imageUrl: obj.imageUrl || '6424266ea05809dff501d86e/lane4-E9PJO_vL3E8-1600.jpg',
+                primaryText: obj.primaryText || 'Shop Now',
+                primaryHref: obj.primaryHref || 'shop.html',
+                secondaryText: obj.secondaryText || '',
+                secondaryHref: obj.secondaryHref || '',
+                productSlug: toAdminSlugStr(obj.productSlug),
+                ticker: obj.ticker || '',
+                alignRight: Boolean(obj.alignRight)
+              };
+            });
+
+            const nextCategoryCards = readShowcaseList(cmsCardsListEl, '[data-cms-card-row]', 'data-card-field', (obj) => {
+              if (!obj.title) return null;
+              return {
+                title: obj.title,
+                categorySlug: obj.categorySlug || toAdminSlugStr(obj.title),
+                ctaText: obj.ctaText || 'Shop',
+                imageUrl: obj.imageUrl || '6424266ea05809dff501d86e/lane4-swimwear-800.jpg'
+              };
+            });
+
+            const nextBrands = readShowcaseList(cmsBrandsListEl, '[data-cms-brand-row]', 'data-brand-field', (obj) => {
+              if (!obj.name) return null;
+              const slug = toAdminSlugStr(obj.slug || obj.name);
+              return {
+                slug,
+                name: obj.name,
+                keyword: (obj.keyword || obj.name).toLowerCase(),
+                stocked: Boolean(obj.stocked),
+                logo: obj.logo || '6424266ea05809dff501d86e/lane4-logo.png'
+              };
+            });
+
             const showcasePayload = {
               showcase: {
                 spotlight: {
@@ -6167,15 +6839,35 @@ var formatDateString = window.formatDateString || formatDateTime;
                     bio: (document.getElementById('set-sc-f1-bio')?.value || '').trim(),
                     imageUrl: (document.getElementById('set-sc-f1-img')?.value || '').trim()
                   }
-                ]
+                ],
+                ...(nextHeroSlides.length ? { heroSlides: nextHeroSlides } : {}),
+                ...(nextCategoryCards.length ? { categoryCards: nextCategoryCards } : {}),
+                ...(nextBrands.length ? { brands: nextBrands } : {})
               }
             };
 
-            await window.lane4ApiRequest('/admin/store/settings', {
+            const saveRes = await window.lane4ApiRequest('/admin/store/settings', {
               method: 'PATCH',
               body: JSON.stringify(showcasePayload)
             });
-            showToast('Storefront Showcase & Founder Media saved! Refresh homepage/About to see live changes.');
+            const savedShowcase = (saveRes && saveRes.data && saveRes.data.showcase) || {};
+            const savedBrands = savedShowcase.brands || nextBrands;
+            const savedCards = savedShowcase.categoryCards || nextCategoryCards;
+            const savedHeroes = savedShowcase.heroSlides || nextHeroSlides;
+            if (cmsBrandsListEl && Array.isArray(savedBrands)) {
+              cmsBrandsListEl.innerHTML = savedBrands.map((b, i) => renderAdminBrandRow(b, i)).join('');
+              if (brandsRepeaterCtrl) brandsRepeaterCtrl.refreshRowMeta();
+            }
+            if (cmsCardsListEl && Array.isArray(savedCards)) {
+              cmsCardsListEl.innerHTML = savedCards.map((c, i) => renderAdminCategoryCardRow(c, i)).join('');
+              if (cardsRepeaterCtrl) cardsRepeaterCtrl.refreshRowMeta();
+            }
+            if (cmsHeroListEl && Array.isArray(savedHeroes)) {
+              cmsHeroListEl.innerHTML = savedHeroes.map((s, i) => renderAdminHeroSlideRow(s, i)).join('');
+              if (heroRepeaterCtrl) heroRepeaterCtrl.refreshRowMeta();
+            }
+            syncAdminBrandDatalists(savedBrands);
+            showToast(`Saved (${savedBrands.length} brands, ${savedCards.length} cards, ${savedHeroes.length} slides)! Hard-refresh storefront to see live updates.`);
           } catch (err) {
             showToast(err.message || 'Failed to save showcase media settings', 'error');
           } finally {

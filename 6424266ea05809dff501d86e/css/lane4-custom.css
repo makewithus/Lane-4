@@ -3285,6 +3285,50 @@ a.lane4-subcat-pill.is-active .lane4-subcat-count {
   }
 }
 
+/* Dynamic Homepage Category Cards (>3 cards or Admin-curated layout) */
+.home-category.is-custom-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  border-top: 1px solid #000000;
+  border-left: 1px solid #000000;
+}
+
+.home-category.is-custom-cards .hc-card,
+.home-category.is-custom-cards .hc-card._2 {
+  width: 100%;
+  border: 0;
+  border-right: 1px solid #000000;
+  border-bottom: 1px solid #000000;
+  box-sizing: border-box;
+  height: 100%;
+}
+
+.home-category.is-custom-cards .hc-image-wrapper {
+  width: 100%;
+  overflow: hidden;
+}
+
+.home-category.is-custom-cards .hc-image {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  height: auto;
+  object-fit: cover;
+  display: block;
+}
+
+@media screen and (max-width: 991px) {
+  .home-category.is-custom-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media screen and (max-width: 767px) {
+  .home-category.is-custom-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
 
 
 

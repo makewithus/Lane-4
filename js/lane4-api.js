@@ -108,10 +108,42 @@
     if (window.__LANE4_NAV_INITIALIZED__ || document.querySelector('script[src*="lane4-nav.js"]')) return;
     try {
       const s = document.createElement('script');
-      s.src = window.LANE4.resolveAssetUrl('js/lane4-nav.js?v=1.3');
+      s.src = window.LANE4.resolveAssetUrl('js/lane4-nav.js?v=1.5');
       s.defer = true;
       document.head.appendChild(s);
     } catch (_) {}
+  }
+
+  let publicConfigPromise = null;
+  window.LANE4.getPublicConfig = function () {
+    if (publicConfigPromise) return publicConfigPromise;
+    if (typeof window.lane4ApiRequest !== 'function') return Promise.resolve(null);
+    publicConfigPromise = window.lane4ApiRequest('/config/public').catch(() => null);
+    return publicConfigPromise;
+  };
+
+  function escShowcaseHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function resolveShowcaseHref(rawTarget) {
+    const val = String(rawTarget || '').trim();
+    if (!val) return 'shop.html';
+    if (/^https?:\/\//i.test(val) || val.startsWith('/') || /\.html?(?:[?#]|$)/i.test(val)) {
+      return val;
+    }
+    const clean = val.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const staticCats = new Set(['accessories', 'fins-and-flippers', 'goggles', 'hand-bands', 'racing-caps', 'swimwear', 'training-gear']);
+    const prefix = window.location.protocol !== 'file:' ? '/' : '';
+    if (staticCats.has(clean)) {
+      return `${prefix}category/${clean}.html`;
+    }
+    return `${prefix}category/detail.html?slug=${encodeURIComponent(clean)}`;
   }
 
   function applyImageWithFallback(imgEl, nextUrl, defaultUrl, altText) {
@@ -136,13 +168,156 @@
     const spotlightEl = document.querySelector('.home-product');
     const storyEl = document.querySelector('.home-about');
     const founderCards = document.querySelectorAll('.about-team .at-wrapper .at-card');
-    if (!spotlightEl && !storyEl && !founderCards.length) return;
+    const heroEl = document.getElementById('lane4-hero-carousel');
+    const homeCategoryEl = document.querySelector('.home-category');
+    if (!spotlightEl && !storyEl && !founderCards.length && !heroEl && !homeCategoryEl) return;
     if (typeof window.lane4ApiRequest !== 'function') return;
 
     try {
-      const res = await window.lane4ApiRequest('/config/public');
+      const res = await window.LANE4.getPublicConfig();
       const showcase = res && res.data && res.data.store && res.data.store.showcase;
       if (!showcase) return;
+
+      if (heroEl && Array.isArray(showcase.heroSlides) && showcase.heroSlides.length) {
+        const trackEl = heroEl.querySelector('.lane4-hc-track');
+        const dotsWrap = heroEl.querySelector('.lane4-hc-dots');
+        const counterEl = document.getElementById('lane4-hc-counter');
+        if (trackEl) {
+          const existingSlides = Array.from(trackEl.querySelectorAll('.lane4-hc-slide'));
+          const staticByImg = new Map();
+          existingSlides.forEach(s => {
+            const img = s.querySelector('img.lane4-hc-bg');
+            if (img && img.getAttribute('src')) {
+              staticByImg.set(img.getAttribute('src').trim(), {
+                srcset: img.getAttribute('srcset') || '',
+                sizes: img.getAttribute('sizes') || ''
+              });
+            }
+          });
+
+          const needsRebuild =
+            existingSlides.length !== showcase.heroSlides.length ||
+            showcase.heroSlides.some((sl, idx) => {
+              const ex = existingSlides[idx];
+              if (!ex) return true;
+              const imgSrc = (ex.querySelector('img.lane4-hc-bg')?.getAttribute('src') || '').trim();
+              const curTitle = (ex.querySelector('.lane4-hc-title')?.innerText || ex.querySelector('.lane4-hc-title')?.textContent || '').replace(/\s+/g, ' ').trim();
+              const nextTitle = String(sl.title || '').replace(/\s+/g, ' ').trim();
+              const curBadge = (ex.querySelector('.lane4-hc-badge')?.textContent || '').trim();
+              const curSub = (ex.querySelector('.lane4-hc-subtitle')?.textContent || '').trim();
+              const curSlug = (ex.getAttribute('data-slug') || '').trim();
+              const curPText = (ex.querySelector('.lane4-hc-btn-primary')?.childNodes[0]?.textContent || '').trim();
+              const curPHref = (ex.querySelector('.lane4-hc-btn-primary')?.getAttribute('href') || '').trim();
+              const curSText = (ex.querySelector('.lane4-hc-btn-secondary')?.textContent || '').trim();
+              const curSHref = (ex.querySelector('.lane4-hc-btn-secondary')?.getAttribute('href') || '').trim();
+              return (
+                imgSrc !== String(sl.imageUrl || '').trim() ||
+                curTitle !== nextTitle ||
+                curBadge !== String(sl.badge || '').trim() ||
+                curSub !== String(sl.subtitle || '').trim() ||
+                curSlug !== String(sl.productSlug || '').trim() ||
+                curPText !== String(sl.primaryText || '').trim() ||
+                curPHref !== String(sl.primaryHref || '').trim() ||
+                curSText !== String(sl.secondaryText || '').trim() ||
+                curSHref !== String(sl.secondaryHref || '').trim()
+              );
+            });
+
+          if (needsRebuild) {
+            trackEl.innerHTML = showcase.heroSlides.map((sl, i) => {
+              const imgUrl = String(sl.imageUrl || '').trim();
+              const preserved = staticByImg.get(imgUrl);
+              const resolvedSrc = window.LANE4.resolveAssetUrl(imgUrl);
+              const srcsetAttr = preserved && preserved.srcset ? ` srcset="${escShowcaseHtml(preserved.srcset)}" sizes="${escShowcaseHtml(preserved.sizes)}"` : '';
+              const titleHtml = escShowcaseHtml(sl.title || '').replace(/\r?\n/g, '<br>');
+              const hasSlug = Boolean(sl.productSlug);
+              return `
+                <div class="lane4-hc-slide${i === 0 ? ' is-active' : ''}" aria-hidden="${i === 0 ? 'false' : 'true'}"${hasSlug ? ` data-slug="${escShowcaseHtml(sl.productSlug)}"` : ''}${sl.ticker ? ` data-ticker="${escShowcaseHtml(sl.ticker)}"` : ''}>
+                  <img src="${escShowcaseHtml(resolvedSrc)}"${srcsetAttr} alt="${escShowcaseHtml((sl.title || 'Lane4 Slide').replace(/\s+/g, ' '))}" class="lane4-hc-bg${sl.alignRight ? ' lane4-hc-bg--right' : ''}" />
+                  <div class="lane4-hc-scrim"></div>
+                  <div class="lane4-hc-inner">
+                    <div class="lane4-hc-copy">
+                      ${sl.badge ? `<span class="lane4-hc-badge lane4-hc-badge--sale" data-badge>${escShowcaseHtml(sl.badge)}</span>` : ''}
+                      <h2 class="lane4-hc-title">${titleHtml}</h2>
+                      ${sl.subtitle ? `<p class="lane4-hc-subtitle">${escShowcaseHtml(sl.subtitle)}</p>` : ''}
+                      ${hasSlug ? `
+                        <div class="lane4-hc-price-line">
+                          <span class="lane4-hc-price-now" data-price></span>
+                          <span class="lane4-hc-price-mrp" data-mrp style="display:none;"></span>
+                          <span class="lane4-hc-price-tag" data-save-label></span>
+                        </div>
+                      ` : ''}
+                      <div class="lane4-hc-actions">
+                        ${sl.primaryText ? `<a href="${escShowcaseHtml(sl.primaryHref || 'shop.html')}" class="lane4-hc-btn-primary">${escShowcaseHtml(sl.primaryText)} <span class="lane4-hc-btn-arrow">&rarr;</span></a>` : ''}
+                        ${sl.secondaryText ? `<a href="${escShowcaseHtml(sl.secondaryHref || 'shop.html')}" class="lane4-hc-btn-secondary">${escShowcaseHtml(sl.secondaryText)}</a>` : ''}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              `;
+            }).join('');
+
+            if (dotsWrap) {
+              dotsWrap.innerHTML = showcase.heroSlides.map((_, i) => `
+                <button type="button" class="lane4-hc-dot${i === 0 ? ' is-active' : ''}" role="tab" aria-selected="${i === 0 ? 'true' : 'false'}" aria-label="Slide ${i + 1}"></button>
+              `).join('');
+            }
+            if (counterEl) {
+              const total = String(showcase.heroSlides.length).padStart(2, '0');
+              counterEl.textContent = `01 / ${total}`;
+            }
+            if (typeof window.LANE4.refreshHeroCarousel === 'function') {
+              window.LANE4.refreshHeroCarousel();
+            }
+          }
+        }
+      }
+
+      if (homeCategoryEl && Array.isArray(showcase.categoryCards) && showcase.categoryCards.length) {
+        const cards = showcase.categoryCards;
+        const existingCards = Array.from(homeCategoryEl.querySelectorAll('.hc-card'));
+        const cardsDiffer =
+          existingCards.length !== cards.length ||
+          cards.some((c, idx) => {
+            const ex = existingCards[idx];
+            if (!ex) return true;
+            const curTitle = (ex.querySelector('.paragraph-20px')?.textContent || '').trim();
+            const curCta = (ex.querySelector('.hc-button .paragraph-14px')?.textContent || '').trim();
+            const curImg = (ex.querySelector('img.hc-image')?.getAttribute('src') || '').trim();
+            const curSlug = (ex.getAttribute('data-category-slug') || '').trim();
+            return (
+              curTitle !== String(c.title || '').trim() ||
+              curCta !== String(c.ctaText || 'Shop').trim() ||
+              (curImg !== String(c.imageUrl || '').trim() && curImg !== window.LANE4.resolveAssetUrl(c.imageUrl)) ||
+              (curSlug && curSlug !== String(c.categorySlug || '').trim())
+            );
+          });
+
+        homeCategoryEl.classList.toggle('is-custom-cards', cards.length !== 3);
+        if (cardsDiffer) {
+          const arrowSvg = window.LANE4.resolveAssetUrl('6424266ea05809dff501d86e/6424266ea05809294c01d92c_Vectors-Wrapper.svg');
+          homeCategoryEl.innerHTML = cards.map((card, i) => {
+            const href = resolveShowcaseHref(card.categorySlug);
+            const imgSrc = window.LANE4.resolveAssetUrl(card.imageUrl || '6424266ea05809dff501d86e/lane4-swimwear-800.jpg');
+            const extraCls = (cards.length === 3 && i === 2) ? ' _2' : '';
+            return `
+              <a href="${escShowcaseHtml(href)}" data-category-slug="${escShowcaseHtml(card.categorySlug || '')}" class="hc-card${extraCls} w-inline-block">
+                <div class="hc-image-wrapper">
+                  <img src="${escShowcaseHtml(imgSrc)}" alt="${escShowcaseHtml(card.title)}" width="424" height="530" class="hc-image" />
+                </div>
+                <div class="paragraph-20px">${escShowcaseHtml(card.title)}</div>
+                <div class="hc-button">
+                  <div class="paragraph-14px">${escShowcaseHtml(card.ctaText || 'Shop')}</div>
+                  <img src="${escShowcaseHtml(arrowSvg)}" loading="lazy" width="13" height="10" alt="Arrow" class="arrow" />
+                </div>
+              </a>
+            `;
+          }).join('');
+          if (typeof window.LANE4.refreshHomeCategoryLinks === 'function') {
+            window.LANE4.refreshHomeCategoryLinks();
+          }
+        }
+      }
 
       if (spotlightEl && showcase.spotlight) {
         const sp = showcase.spotlight;

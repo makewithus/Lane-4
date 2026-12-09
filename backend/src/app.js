@@ -364,6 +364,7 @@ if (config.env === 'production' && process.env.SERVE_FRONTEND !== 'true') {
           if (aliasSet.has('swimming-goggles') || aliasSet.has('goggles')) { aliasSet.add('goggles'); aliasSet.add('swimming-goggles'); }
           if (aliasSet.has('racing-cap') || aliasSet.has('racing-caps')) { aliasSet.add('racing-cap'); aliasSet.add('racing-caps'); }
           if (aliasSet.has('combo-offers') || aliasSet.has('combos')) { aliasSet.add('combo-offers'); aliasSet.add('combos'); }
+          if (aliasSet.has('swimwear') || aliasSet.has('racing-suits') || aliasSet.has('racing-suit')) { aliasSet.add('swimwear'); aliasSet.add('racing-suits'); aliasSet.add('racing-suit'); }
           const hasProd = prodSnap.docs.some(d => {
             const p = d.data() || {};
             const pCat = String(p.categorySlug || p.category || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');

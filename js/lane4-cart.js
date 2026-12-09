@@ -952,10 +952,19 @@
       } finally {
         setTimeout(() => {
           if (submitBtn) {
-            if (submitBtn.tagName === 'INPUT') submitBtn.value = origVal;
-            else submitBtn.textContent = origVal;
+            const selEl = form.querySelector('#lane4-variant-select');
+            const selVar = selEl && product.variants ? product.variants.find(v => v.variantId === selEl.value) : null;
+            const isOutOfStock = selVar && typeof selVar.stockQuantity === 'number' && selVar.stockQuantity <= 0;
+            if (isOutOfStock) {
+              if (submitBtn.tagName === 'INPUT') submitBtn.value = 'Out of Stock';
+              else submitBtn.textContent = 'Out of Stock';
+              submitBtn.disabled = true;
+            } else {
+              if (submitBtn.tagName === 'INPUT') submitBtn.value = origVal;
+              else submitBtn.textContent = origVal;
+              submitBtn.disabled = false;
+            }
             submitBtn.setAttribute('aria-busy', 'false');
-            submitBtn.disabled = false;
           }
         }, 1200);
       }
@@ -1130,11 +1139,24 @@
             variantContainer.id = 'lane4-variant-selector-wrapper';
             variantContainer.style.cssText = 'margin:20px 0 6px;width:100%;';
 
-            const optionsHtml = product.variants.map((v, i) => `
-              <option value="${escapeHtml(v.variantId)}" ${i === 0 ? 'selected' : ''}>
-                ${v.size ? `Size: ${escapeHtml(v.size)}` : ''}${v.size && v.color ? '  |  ' : ''}${v.color ? `Color: ${escapeHtml(v.color)}` : ''}${v.stockQuantity <= 3 ? ` (Only ${escapeHtml(v.stockQuantity)} left)` : ''}
-              </option>
-            `).join('');
+            const firstAvailableIdx = product.variants.findIndex(v => (v.stockQuantity || 0) > 0);
+            const selectedIdx = firstAvailableIdx >= 0 ? firstAvailableIdx : 0;
+            const anyInStock = firstAvailableIdx >= 0;
+
+            const optionsHtml = product.variants.map((v, i) => {
+              const qty = typeof v.stockQuantity === 'number' ? v.stockQuantity : 0;
+              const sizePart = v.size ? `Size: ${escapeHtml(v.size)}` : '';
+              const colorPart = v.color ? `Color: ${escapeHtml(v.color)}` : '';
+              const labelCore = `${sizePart}${sizePart && colorPart ? '  |  ' : ''}${colorPart}` || `Option ${i + 1}`;
+              const stockNote = qty <= 0
+                ? ' (Out of Stock)'
+                : (qty <= 3 ? ` (Only ${escapeHtml(qty)} left)` : '');
+              const varSale = (v.salePricePaise && v.salePricePaise > 0 && v.salePricePaise !== product.salePricePaise && window.LANE4)
+                ? ` — ${window.LANE4.formatINR(v.salePricePaise)}`
+                : '';
+              const shouldDisable = anyInStock && qty <= 0;
+              return `<option value="${escapeHtml(v.variantId)}" ${i === selectedIdx ? 'selected' : ''} ${shouldDisable ? 'disabled' : ''}>${labelCore}${varSale}${stockNote}</option>`;
+            }).join('');
 
             const chevronSvg = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23111111' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E\")";
 
@@ -1149,6 +1171,41 @@
 
             const btnWrapper = form.querySelector('.pd-buttons-wrapper, .buy-now-wrapper') || form.firstChild;
             form.insertBefore(variantContainer, btnWrapper);
+
+            const varSelect = variantContainer.querySelector('#lane4-variant-select');
+            const actionBtn = form.querySelector('button[type="submit"], input[type="submit"], #lane4-buy-now-btn');
+            if (actionBtn && !actionBtn.dataset.lane4OrigLabel) {
+              actionBtn.dataset.lane4OrigLabel = (actionBtn.textContent || actionBtn.value || 'Buy Now Online').trim();
+            }
+
+            const syncSelectedVariantUi = () => {
+              if (!varSelect) return;
+              const chosen = product.variants.find(v => v.variantId === varSelect.value);
+              if (!chosen) return;
+              if (priceEl) {
+                const chosenSale = chosen.salePricePaise || product.salePricePaise || 0;
+                const chosenReg = chosen.pricePaise || regPaise || 0;
+                if (chosenSale > 0 && chosenReg > 0 && chosenSale < chosenReg && window.LANE4) {
+                  priceEl.innerHTML = `${window.LANE4.formatINR(chosenSale)} INR <span style="font-size:14px;text-decoration:line-through;color:#94a3b8;font-weight:normal;margin-left:8px;">${window.LANE4.formatINR(chosenReg)} INR</span>`;
+                } else if (window.LANE4 && (chosenSale || chosenReg) > 0) {
+                  priceEl.innerHTML = `${window.LANE4.formatINR(chosenSale || chosenReg)} INR`;
+                }
+              }
+              if (actionBtn) {
+                const out = typeof chosen.stockQuantity === 'number' && chosen.stockQuantity <= 0;
+                actionBtn.disabled = out;
+                actionBtn.style.opacity = out ? '0.55' : '';
+                actionBtn.style.cursor = out ? 'not-allowed' : '';
+                const nextLabel = out ? 'Out of Stock' : (actionBtn.dataset.lane4OrigLabel || 'Buy Now Online');
+                if (actionBtn.tagName === 'INPUT') actionBtn.value = nextLabel;
+                else actionBtn.textContent = nextLabel;
+              }
+            };
+
+            if (varSelect) {
+              varSelect.addEventListener('change', syncSelectedVariantUi);
+              syncSelectedVariantUi();
+            }
           }
         }
 

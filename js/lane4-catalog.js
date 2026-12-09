@@ -4,17 +4,27 @@
  */
 
 (function () {
-  const STOREFRONT_BRANDS = [
-    { slug: 'arena', name: 'Arena', keyword: 'arena', logo: '6424266ea05809dff501d86e/brands/arena.png' },
-    { slug: 'speedo', name: 'Speedo', keyword: 'speedo', logo: '6424266ea05809dff501d86e/brands/speedo.png' },
-    { slug: 'tyr', name: 'TYR', keyword: 'tyr', logo: '6424266ea05809dff501d86e/brands/tyr.png' },
-    { slug: 'mad-wave', name: 'Mad Wave', keyword: 'mad wave', logo: '6424266ea05809dff501d86e/brands/mad-wave.png' },
-    { slug: 'finis', name: 'FINIS', keyword: 'finis', logo: '6424266ea05809dff501d86e/brands/finis.png' },
-    { slug: 'surge', name: 'SURGE', keyword: 'surge', logo: '6424266ea05809dff501d86e/brands/surge.png' }
-  ];
+  let STOREFRONT_BRANDS = Array.isArray(window.LANE4 && window.LANE4.BRANDS) && window.LANE4.BRANDS.length
+    ? window.LANE4.BRANDS
+    : [
+        { slug: 'arena', name: 'Arena', keyword: 'arena', logo: '6424266ea05809dff501d86e/brands/arena.png' },
+        { slug: 'speedo', name: 'Speedo', keyword: 'speedo', logo: '6424266ea05809dff501d86e/brands/speedo.png' },
+        { slug: 'tyr', name: 'TYR', keyword: 'tyr', logo: '6424266ea05809dff501d86e/brands/tyr.png' },
+        { slug: 'mad-wave', name: 'Mad Wave', keyword: 'mad wave', logo: '6424266ea05809dff501d86e/brands/mad-wave.png' },
+        { slug: 'finis', name: 'FINIS', keyword: 'finis', logo: '6424266ea05809dff501d86e/brands/finis.png' },
+        { slug: 'surge', name: 'SURGE', keyword: 'surge', logo: '6424266ea05809dff501d86e/brands/surge.png' }
+      ];
 
   window.LANE4 = window.LANE4 || {};
-  window.LANE4.BRANDS = STOREFRONT_BRANDS;
+  if (!Array.isArray(window.LANE4.BRANDS) || !window.LANE4.BRANDS.length) {
+    window.LANE4.BRANDS = STOREFRONT_BRANDS;
+  }
+
+  function refreshActiveBrandsList() {
+    if (Array.isArray(window.LANE4 && window.LANE4.BRANDS) && window.LANE4.BRANDS.length) {
+      STOREFRONT_BRANDS = window.LANE4.BRANDS;
+    }
+  }
 
   const STATIC_CATEGORY_SLUGS = new Set([
     'accessories',
@@ -32,7 +42,10 @@
     'racing-caps': ['racing-caps', 'racing-cap'],
     'racing-cap': ['racing-cap', 'racing-caps'],
     'combos': ['combos', 'combo-offers'],
-    'combo-offers': ['combo-offers', 'combos']
+    'combo-offers': ['combo-offers', 'combos'],
+    'swimwear': ['swimwear', 'racing-suits', 'racing-suit', 'swim-suits', 'costumes'],
+    'racing-suits': ['racing-suits', 'racing-suit', 'swimwear', 'swim-suits', 'costumes'],
+    'racing-suit': ['racing-suit', 'racing-suits', 'swimwear', 'swim-suits', 'costumes']
   };
 
   function normalizeSlugStr(val) {
@@ -365,39 +378,13 @@
     revealCategoryPageSections();
   }
 
-  function ensureDiscoverSectionOnCategoryPage() {
-    let discoverGrid = document.querySelector('.collection-list-product.w-dyn-items');
-    if (discoverGrid) return discoverGrid;
-
-    const categorySection = document.querySelector('.category-row')?.closest('.section');
-    if (!categorySection || !categorySection.parentNode) return null;
-
-    const sectionEl = document.createElement('div');
-    sectionEl.className = 'section';
-    sectionEl.id = 'lane4-discover-other-section';
-    sectionEl.innerHTML = `
-      <div class="container">
-        <div class="sp-grid" style="opacity: 1;">
-          <div class="cr-grid-column"><div class="paragraph-20px">MORE</div></div>
-          <div class="cr-grid-column-2"><h2 class="title-h2 black mb">Discover other products</h2></div>
-          <div class="cr-grid-column-3"><div class="cr-paragraph"><div class="paragraph-16px">More performance swim gear, hand-picked for swimmers across India.</div></div></div>
-        </div>
-        <div class="w-dyn-list">
-          <div role="list" class="collection-list-product w-dyn-items"></div>
-        </div>
-      </div>
-    `;
-    categorySection.parentNode.insertBefore(sectionEl, categorySection.nextSibling);
-    return sectionEl.querySelector('.collection-list-product.w-dyn-items');
-  }
-
   function renderCategoryEmptyState(productGrid, isInSubfolder) {
     const shopHref = window.location.protocol !== 'file:' ? '/shop.html' : (isInSubfolder ? '../shop.html' : 'shop.html');
     const emptyEl = document.createElement('div');
     emptyEl.style.cssText = 'text-align:center;padding:48px 20px;grid-column:1/-1;color:#525252;font-size:14px;width:100%;border:1px solid #e5e5e5;background:#fafafa;border-radius:0px;';
     emptyEl.innerHTML = `
       <p style="font-weight:500;font-size:16px;color:#111111;margin-bottom:8px;letter-spacing:0.2px;">No products under this category</p>
-      <p style="margin:0;color:#64748b;">New gear is on the way. Discover other products below or explore our complete collection in the <a href="${shopHref}" style="color:#111111;text-decoration:underline;font-weight:500;">Shop</a>.</p>
+      <p style="margin:0;color:#64748b;">New gear is on the way. Explore our complete collection in the <a href="${shopHref}" style="color:#111111;text-decoration:underline;font-weight:500;">Shop</a>.</p>
     `;
     productGrid.appendChild(emptyEl);
   }
@@ -560,7 +547,7 @@
             const catRowSec = document.querySelector('.category-row')?.closest('.section');
             if (catRowSec) catRowSec.style.display = 'none';
             const discSec = document.getElementById('lane4-discover-other-section');
-            if (discSec) discSec.style.display = 'none';
+            if (discSec) discSec.remove();
             const ctaSec = document.querySelector('.categories-cta')?.closest('.section');
             if (ctaSec) ctaSec.style.display = 'none';
           }
@@ -609,6 +596,19 @@
       }
 
       const normalizedBrandParam = rawBrand ? normalizeSlugStr(rawBrand) : '';
+      refreshActiveBrandsList();
+      if (normalizedBrandParam && !STOREFRONT_BRANDS.some(b => b.slug === normalizedBrandParam)) {
+        try {
+          const cfgRes = (typeof window.LANE4.getPublicConfig === 'function')
+            ? await window.LANE4.getPublicConfig()
+            : await window.lane4ApiRequest('/config/public');
+          const cfgBrands = cfgRes && cfgRes.data && cfgRes.data.store && cfgRes.data.store.showcase && cfgRes.data.store.showcase.brands;
+          if (Array.isArray(cfgBrands) && cfgBrands.length) {
+            STOREFRONT_BRANDS = cfgBrands;
+            window.LANE4.BRANDS = cfgBrands;
+          }
+        } catch (_) { }
+      }
       const activeBrandInfo = normalizedBrandParam
         ? STOREFRONT_BRANDS.find(b => b.slug === normalizedBrandParam) || null
         : null;
@@ -617,8 +617,8 @@
       function matchesShopFilters(p) {
         if (normalizedBrandParam) {
           const cleanPBrand = normalizeSlugStr(p.brand);
-          const brandKw = activeBrandInfo ? activeBrandInfo.keyword : rawBrand.toLowerCase();
-          const nameHit = p.name && p.name.toLowerCase().includes(brandKw);
+          const brandKw = activeBrandInfo ? String(activeBrandInfo.keyword || activeBrandInfo.name || '').toLowerCase() : rawBrand.toLowerCase();
+          const nameHit = p.name && brandKw && p.name.toLowerCase().includes(brandKw);
           const slugHit = p.slug && normalizeSlugStr(p.slug).includes(normalizedBrandParam);
           if (!(cleanPBrand === normalizedBrandParam || nameHit || slugHit)) {
             return false;
@@ -644,25 +644,23 @@
         renderShopFilterBanner(activeBrandInfo, rawBrand, rawSearch, filteredShopProducts.length, isInSubfolder);
       }
 
-      // If on a category page, ensure "Discover other products" section exists when other products are available
-      if (currentCatSlug) {
-        ensureDiscoverSectionOnCategoryPage();
-      }
+      // Remove legacy "Discover other products" section if present in cached DOM
+      const staleDiscoverSec = document.getElementById('lane4-discover-other-section');
+      if (staleDiscoverSec) staleDiscoverSec.remove();
 
-      // Find all product grids across storefront (Shop grid, Category grid, and "Discover other products")
+      // Find all product grids across storefront (Shop grid and Category grid)
       const allGrids = document.querySelectorAll(
-        '.collection-list-category.w-dyn-items, .collection-list.w-dyn-items, .collection-list-wrapper-category .w-dyn-items, .collection-list-product.w-dyn-items'
+        '.collection-list-category.w-dyn-items, .collection-list.w-dyn-items, .collection-list-wrapper-category .w-dyn-items'
       );
       if (!allGrids.length) return;
 
       allGrids.forEach(productGrid => {
-        const isDiscoverOtherGrid = productGrid.classList.contains('collection-list-product');
         const isCategoryGrid = Boolean(currentCatSlug) && (
           productGrid.classList.contains('collection-list-category') ||
           Boolean(productGrid.closest('.collection-list-wrapper-category'))
         );
 
-        // 1. Live update any existing cards in the grid (e.g. Discover Other Products or static catalog cards)
+        // 1. Live update any existing cards in the grid (Shop or Category catalog cards)
         const matchedProductSlugsInGrid = new Set();
         const existingItems = productGrid.querySelectorAll('.w-dyn-item, .collection-item');
 
@@ -678,7 +676,7 @@
           const p = (slug && productMap.get(slug)) || (name && productMap.get(name));
 
           // Remove hardcoded static template products not present in Firestore or filtered out by active shop/category query
-          if (!p || p.isPublished === false || p.isDeleted === true || (isCategoryGrid && !matchesCat(p)) || (!isCategoryGrid && !isDiscoverOtherGrid && !matchesShopFilters(p))) {
+          if (!p || p.isPublished === false || p.isDeleted === true || (isCategoryGrid && !matchesCat(p)) || (!isCategoryGrid && !matchesShopFilters(p))) {
             item.remove();
             return;
           }
@@ -711,26 +709,8 @@
           }
         });
 
-        // 2. Populate empty Discover Other Products grid dynamically (e.g. on category/detail.html)
-        if (isDiscoverOtherGrid && productGrid.children.length === 0) {
-          const published = products.filter(p => p.isPublished !== false && !p.isDeleted);
-          const otherProducts = currentCatSlug
-            ? published.filter(p => !matchesCat(p))
-            : published;
-          const picks = (otherProducts.length ? otherProducts : published).slice(0, 4);
-
-          if (picks.length) {
-            picks.forEach(p => {
-              productGrid.appendChild(createShopProductItem(p, isInSubfolder));
-            });
-          } else {
-            const discoverSection = productGrid.closest('#lane4-discover-other-section');
-            if (discoverSection) discoverSection.style.display = 'none';
-          }
-        }
-
-        // 3. Append newly created products that belong here (Shop or Category grid)
-        if (!isDiscoverOtherGrid) {
+        // 2. Append newly created products that belong here (Shop or Category grid)
+        {
           const eligibleProducts = isCategoryGrid
             ? products.filter(p => p.isPublished !== false && !p.isDeleted && matchesCat(p))
             : products.filter(p => p.isPublished !== false && !p.isDeleted && matchesShopFilters(p));
@@ -862,21 +842,39 @@
         });
       }
 
-      // Sync homepage "Gear for Every Lane" cards with live category slugs (Goggles / Racing Caps)
-      document.querySelectorAll('.home-category .hc-card').forEach(card => {
-        const titleNode = card.querySelector('.paragraph-20px');
-        const cardTitle = (titleNode ? titleNode.textContent : '').toLowerCase();
-        const matchCat = categories.find(cat => {
-          const cSlug = normalizeSlugStr(cat.slug);
-          if (cardTitle.includes('goggle')) return categorySlugMatches(cSlug, 'goggles');
-          if (cardTitle.includes('cap')) return categorySlugMatches(cSlug, 'racing-caps');
-          if (cardTitle.includes('swimwear')) return categorySlugMatches(cSlug, 'swimwear');
-          return false;
+      // Sync homepage "Gear for Every Lane" cards with live category slugs (Swimwear / Racing Suits, Goggles, Racing Caps)
+      function syncHomeCategoryCards() {
+        document.querySelectorAll('.home-category .hc-card').forEach(card => {
+          const titleNode = card.querySelector('.paragraph-20px');
+          const cardTitle = (titleNode ? titleNode.textContent : '').toLowerCase();
+          const rawExplicit = (card.getAttribute('data-category-slug') || '').trim();
+          if (/^https?:\/\/|^\/|\.html|[?#]/i.test(rawExplicit)) return;
+          const explicitSlug = normalizeSlugStr(rawExplicit);
+          const matchCat =
+            categories.find(cat => {
+              const cSlug = normalizeSlugStr(cat.slug);
+              if (explicitSlug) return cSlug === explicitSlug;
+              if (cardTitle.includes('goggle')) return cSlug === 'swimming-goggles' || cSlug === 'goggles';
+              if (cardTitle.includes('cap')) return cSlug === 'racing-caps' || cSlug === 'racing-cap';
+              if (cardTitle.includes('swimwear')) return cSlug === 'swimwear';
+              return false;
+            }) ||
+            categories.find(cat => {
+              const cSlug = normalizeSlugStr(cat.slug);
+              if (explicitSlug) return categorySlugMatches(cSlug, explicitSlug);
+              if (cardTitle.includes('goggle')) return categorySlugMatches(cSlug, 'goggles');
+              if (cardTitle.includes('cap')) return categorySlugMatches(cSlug, 'racing-caps');
+              if (cardTitle.includes('swimwear')) return categorySlugMatches(cSlug, 'swimwear');
+              return false;
+            });
+          if (matchCat) {
+            card.setAttribute('href', buildCategoryHref(matchCat.slug, catPrefix));
+          }
         });
-        if (matchCat) {
-          card.setAttribute('href', buildCategoryHref(matchCat.slug, catPrefix));
-        }
-      });
+      }
+
+      window.LANE4.refreshHomeCategoryLinks = syncHomeCategoryCards;
+      syncHomeCategoryCards();
 
       // Keep footer Categories column synced with live Firestore categories
       document.querySelectorAll('.footer-content .link-column').forEach(col => {

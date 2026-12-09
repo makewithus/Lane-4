@@ -12,10 +12,19 @@
     return n < 10 ? `0${n}` : `${n}`;
   }
 
+  let activeCarouselCleanup = null;
+
   function initHeroCarousel() {
     const root = document.getElementById('lane4-hero-carousel');
     if (!root) return;
 
+    if (typeof activeCarouselCleanup === 'function') {
+      activeCarouselCleanup();
+      activeCarouselCleanup = null;
+    }
+
+    const abortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const listenerOpts = abortCtrl ? { signal: abortCtrl.signal } : undefined;
     const slides = Array.from(root.querySelectorAll('.lane4-hc-slide'));
     const dots = Array.from(root.querySelectorAll('.lane4-hc-dot'));
     const prevBtn = root.querySelector('.lane4-hc-arrow--prev');
@@ -83,27 +92,27 @@
       prevBtn.addEventListener('click', () => {
         goTo(current - 1);
         startAuto();
-      });
+      }, listenerOpts);
     }
 
     if (nextBtn) {
       nextBtn.addEventListener('click', () => {
         goTo(current + 1);
         startAuto();
-      });
+      }, listenerOpts);
     }
 
     dots.forEach((dot, idx) => {
       dot.addEventListener('click', () => {
         goTo(idx);
         startAuto();
-      });
+      }, listenerOpts);
     });
 
-    root.addEventListener('mouseenter', stopAuto);
-    root.addEventListener('mouseleave', startAuto);
-    root.addEventListener('focusin', stopAuto);
-    root.addEventListener('focusout', startAuto);
+    root.addEventListener('mouseenter', stopAuto, listenerOpts);
+    root.addEventListener('mouseleave', startAuto, listenerOpts);
+    root.addEventListener('focusin', stopAuto, listenerOpts);
+    root.addEventListener('focusout', startAuto, listenerOpts);
 
     root.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowLeft') {
@@ -115,7 +124,7 @@
         goTo(current + 1);
         startAuto();
       }
-    });
+    }, listenerOpts);
 
     let touchStartX = 0;
     let touchStartY = 0;
@@ -124,7 +133,7 @@
       if (!e.touches || !e.touches[0]) return;
       touchStartX = e.touches[0].clientX;
       touchStartY = e.touches[0].clientY;
-    }, { passive: true });
+    }, abortCtrl ? { passive: true, signal: abortCtrl.signal } : { passive: true });
 
     viewport.addEventListener('touchend', (e) => {
       if (!e.changedTouches || !e.changedTouches[0]) return;
@@ -135,12 +144,17 @@
         else goTo(current - 1);
         startAuto();
       }
-    }, { passive: true });
+    }, abortCtrl ? { passive: true, signal: abortCtrl.signal } : { passive: true });
 
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) stopAuto();
       else startAuto();
-    });
+    }, listenerOpts);
+
+    activeCarouselCleanup = () => {
+      stopAuto();
+      if (abortCtrl) abortCtrl.abort();
+    };
 
     // Live-sync slide pricing & savings directly from Firestore via /api/products (non-blocking)
     if (typeof window.lane4ApiRequest === 'function') {
@@ -211,6 +225,9 @@
     goTo(0);
     startAuto();
   }
+
+  window.LANE4 = window.LANE4 || {};
+  window.LANE4.refreshHeroCarousel = initHeroCarousel;
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initHeroCarousel);

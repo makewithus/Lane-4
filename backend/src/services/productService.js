@@ -644,6 +644,130 @@ class ProductService {
     return this._hydrateSingleProductStock(db, data);
   }
 
+  _normalizeVariants(rawVariants, { productId, baseSku, regularPricePaise, defaultSalePricePaise, fallbackStock }) {
+    const cleanBase = String(baseSku || productId || 'L4-PROD').trim();
+    const list = Array.isArray(rawVariants) ? rawVariants.filter(v => v && typeof v === 'object') : [];
+
+    if (list.length > 0) {
+      const usedIds = new Set();
+      const usedSkus = new Set();
+
+      const variants = list.map((v, i) => {
+        const size = String(v.size || '').trim();
+        const color = String(v.color || '').trim();
+        const rawVarId = String(v.variantId || '').trim();
+        const suffixRaw = [size, color].filter(Boolean).join('-').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+        let variantId = rawVarId || (suffixRaw ? `var_${suffixRaw}` : `var_${i + 1}`);
+        if (usedIds.has(variantId)) {
+          variantId = `${variantId}_${i + 1}`;
+        }
+        usedIds.add(variantId);
+
+        const suffixSku = [size, color].filter(Boolean).join('-').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+        let sku = String(v.sku || '').trim() || (suffixSku ? `${cleanBase}-${suffixSku}` : `${cleanBase}-${i + 1}`);
+        if (usedSkus.has(sku)) {
+          sku = `${sku}-${i + 1}`;
+        }
+        usedSkus.add(sku);
+
+        const customSalePaise = v.salePricePaise !== undefined && v.salePricePaise !== null && v.salePricePaise !== ''
+          ? Number(v.salePricePaise)
+          : (v.salePrice !== undefined && v.salePrice !== null && v.salePrice !== '' ? rupeesToPaise(v.salePrice) : null);
+
+        const parsedStock = parseInt(v.stockQuantity, 10);
+        const stockQuantity = Number.isFinite(parsedStock) && parsedStock >= 0 ? parsedStock : 0;
+
+        return {
+          variantId,
+          sku,
+          size: size || (!color ? 'Standard' : ''),
+          color,
+          colorHex: String(v.colorHex || '').trim(),
+          pricePaise: regularPricePaise,
+          salePricePaise: (customSalePaise && customSalePaise > 0 && customSalePaise <= regularPricePaise)
+            ? customSalePaise
+            : (defaultSalePricePaise || null),
+          stockQuantity,
+          lowStockThreshold: parseInt(v.lowStockThreshold, 10) || 5,
+          isActive: v.isActive !== false
+        };
+      });
+
+      const hasCustomVariants = variants.length > 1 || variants.some(v =>
+        (v.size && v.size.toLowerCase() !== 'standard') ||
+        (v.color && v.color.toLowerCase() !== 'default')
+      );
+      const totalStock = variants.reduce((sum, v) => sum + (v.stockQuantity || 0), 0);
+      return { variants, hasCustomVariants, totalStock };
+    }
+
+    const parsedFallback = parseInt(fallbackStock, 10);
+    const defaultStock = Number.isFinite(parsedFallback) && parsedFallback >= 0 ? parsedFallback : 50;
+    const defaultVariant = {
+      variantId: 'default',
+      sku: String(baseSku || '').trim() || `${productId}-STD`,
+      size: 'Standard',
+      color: 'Default',
+      colorHex: '',
+      pricePaise: regularPricePaise,
+      salePricePaise: defaultSalePricePaise || null,
+      stockQuantity: defaultStock,
+      lowStockThreshold: 5,
+      isActive: true
+    };
+    return {
+      variants: [defaultVariant],
+      hasCustomVariants: false,
+      totalStock: defaultStock
+    };
+  }
+
+  async _syncProductInventory(db, product) {
+    if (!db || !product || !product.id) return;
+    const variants = Array.isArray(product.variants) ? product.variants : [];
+    if (variants.length > 0) {
+      for (const v of variants) {
+        if (!v || !v.sku) continue;
+        const invRef = db.collection('inventory').doc(v.sku);
+        let reservedQuantity = 0;
+        try {
+          const existing = await invRef.get();
+          if (existing.exists && typeof existing.data().reservedQuantity === 'number') {
+            reservedQuantity = existing.data().reservedQuantity;
+          }
+        } catch (_) {}
+        const avail = Math.max(0, parseInt(v.stockQuantity, 10) || 0);
+        await invRef.set({
+          sku: v.sku,
+          productId: product.id,
+          variantId: v.variantId,
+          productName: product.name,
+          variantLabel: `${v.size || ''} ${v.color || ''}`.trim() || 'Standard',
+          availableQuantity: avail,
+          reservedQuantity,
+          lowStockThreshold: v.lowStockThreshold || 5,
+          isOutOfStock: avail <= 0,
+          updatedAt: new Date()
+        }, { merge: true });
+      }
+    } else if (product.sku) {
+      const invRef = db.collection('inventory').doc(product.sku);
+      const avail = Math.max(0, parseInt(product.stockQuantity, 10) || 0);
+      await invRef.set({
+        sku: product.sku,
+        productId: product.id,
+        variantId: null,
+        productName: product.name,
+        variantLabel: 'Standard',
+        availableQuantity: avail,
+        reservedQuantity: 0,
+        lowStockThreshold: product.lowStockThreshold || 5,
+        isOutOfStock: avail <= 0,
+        updatedAt: new Date()
+      }, { merge: true });
+    }
+  }
+
   async createProduct(data, adminUser) {
     const db = getDb();
     const docRef = db.collection('products').doc();
@@ -653,6 +777,7 @@ class ProductService {
     const parsedSalePaise = data.salePricePaise || (data.salePrice ? rupeesToPaise(data.salePrice) : null);
     const salePricePaise = (parsedSalePaise && parsedSalePaise > 0 && parsedSalePaise <= regularPricePaise) ? parsedSalePaise : null;
     const effectivePricePaise = regularPricePaise;
+    const resolvedSku = String(data.sku || '').trim() || `L4-PROD-${Date.now().toString().slice(-4)}`;
 
     // Basic sanity validation
     if (!data.name || data.name.trim().length < 3) {
@@ -666,31 +791,13 @@ class ProductService {
       throw err;
     }
 
-    const variants = (data.variants && data.variants.length > 0)
-      ? data.variants.map((v, i) => ({
-          variantId: v.variantId || `var_${i + 1}`,
-          sku: v.sku || `${data.sku || productId}-${i + 1}`,
-          size: v.size || '',
-          color: v.color || '',
-          colorHex: v.colorHex || '',
-          pricePaise: regularPricePaise,
-          salePricePaise: (v.salePricePaise && v.salePricePaise <= regularPricePaise) ? v.salePricePaise : (salePricePaise || null),
-          stockQuantity: parseInt(v.stockQuantity, 10) || 0,
-          lowStockThreshold: parseInt(v.lowStockThreshold, 10) || 5,
-          isActive: v.isActive !== false
-        }))
-      : [{
-          variantId: 'default',
-          sku: data.sku || `${productId}-STD`,
-          size: 'Standard',
-          color: 'Default',
-          colorHex: '',
-          pricePaise: regularPricePaise,
-          salePricePaise: salePricePaise || null,
-          stockQuantity: parseInt(data.stockQuantity, 10) || 50,
-          lowStockThreshold: 5,
-          isActive: true
-        }];
+    const { variants, hasCustomVariants, totalStock } = this._normalizeVariants(data.variants, {
+      productId,
+      baseSku: data.sku || resolvedSku,
+      regularPricePaise,
+      defaultSalePricePaise: salePricePaise,
+      fallbackStock: data.stockQuantity
+    });
 
     const rawImages = (data.images && Array.isArray(data.images) && data.images.length > 0)
       ? data.images
@@ -748,8 +855,9 @@ class ProductService {
       id: productId,
       name: data.name,
       slug: data.slug || data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''),
-      sku: data.sku || `L4-PROD-${Date.now().toString().slice(-4)}`,
+      sku: resolvedSku,
       status,
+      ...(data.brand ? { brand: String(data.brand).trim() } : {}),
       description: data.description || '',
       shortDescription: data.shortDescription || '',
       category: data.category || data.categorySlug || 'swimming',
@@ -762,7 +870,8 @@ class ProductService {
       pricePaise: regularPricePaise,
       regularPricePaise,
       salePricePaise,
-      hasVariants: Boolean(data.hasVariants && data.variants && data.variants.length),
+      stockQuantity: totalStock,
+      hasVariants: Boolean(hasCustomVariants || (data.hasVariants && variants.length > 0)),
       variants,
       specifications: data.specifications || {},
       images: formattedImages,
@@ -783,35 +892,7 @@ class ProductService {
     await docRef.set(newProduct);
 
     // Register initial inventory entries
-    if (newProduct.variants && newProduct.variants.length > 0) {
-      for (const v of newProduct.variants) {
-        await db.collection('inventory').doc(v.sku).set({
-          sku: v.sku,
-          productId,
-          variantId: v.variantId,
-          productName: newProduct.name,
-          variantLabel: `${v.size || ''} ${v.color || ''}`.trim(),
-          availableQuantity: v.stockQuantity,
-          reservedQuantity: 0,
-          lowStockThreshold: v.lowStockThreshold,
-          isOutOfStock: v.stockQuantity <= 0,
-          updatedAt: new Date()
-        });
-      }
-    } else if (newProduct.sku) {
-      await db.collection('inventory').doc(newProduct.sku).set({
-        sku: newProduct.sku,
-        productId,
-        variantId: null,
-        productName: newProduct.name,
-        variantLabel: 'Standard',
-        availableQuantity: newProduct.stockQuantity || 50,
-        reservedQuantity: 0,
-        lowStockThreshold: newProduct.lowStockThreshold || 5,
-        isOutOfStock: (newProduct.stockQuantity || 50) <= 0,
-        updatedAt: new Date()
-      });
-    }
+    await this._syncProductInventory(db, newProduct);
 
     // Generate static product HTML page so storefront displays it immediately
     generateProductHtmlPage(newProduct);
@@ -882,19 +963,37 @@ class ProductService {
       updates.subcategorySlug = data.subcategorySlug || (data.subcategory ? data.subcategory.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') : null);
     }
 
-    // Keep variants pricing synchronized with updated product prices
-    if (!updates.variants && existingData.variants && existingData.variants.length > 0) {
-      updates.variants = existingData.variants.map(v => ({
+    if (data.brand !== undefined) {
+      updates.brand = data.brand ? String(data.brand).trim() : '';
+    }
+
+    // Keep variants pricing, stock & inventory synchronized cleanly
+    let variantsChanged = false;
+    if (data.variants !== undefined && Array.isArray(data.variants)) {
+      const normalized = this._normalizeVariants(data.variants, {
+        productId: id,
+        baseSku: updates.sku || existingData.sku || id,
+        regularPricePaise: resolvedRegular,
+        defaultSalePricePaise: resolvedSale || null,
+        fallbackStock: data.stockQuantity !== undefined ? data.stockQuantity : existingData.stockQuantity
+      });
+      updates.variants = normalized.variants;
+      updates.hasVariants = normalized.hasCustomVariants;
+      updates.stockQuantity = normalized.totalStock;
+      variantsChanged = true;
+    } else if (existingData.variants && existingData.variants.length > 0) {
+      const hasSingleStockEdit = data.stockQuantity !== undefined && existingData.variants.length === 1;
+      const singleQty = hasSingleStockEdit ? Math.max(0, parseInt(data.stockQuantity, 10) || 0) : null;
+      updates.variants = existingData.variants.map((v, idx) => ({
         ...v,
         pricePaise: resolvedRegular,
-        salePricePaise: resolvedSale || null
+        salePricePaise: resolvedSale || null,
+        ...(hasSingleStockEdit && idx === 0 ? { stockQuantity: singleQty } : {})
       }));
-    } else if (updates.variants && updates.variants.length > 0) {
-      updates.variants = updates.variants.map(v => ({
-        ...v,
-        pricePaise: resolvedRegular,
-        salePricePaise: v.salePricePaise !== undefined ? v.salePricePaise : (resolvedSale || null)
-      }));
+      if (hasSingleStockEdit) {
+        updates.stockQuantity = singleQty;
+        variantsChanged = true;
+      }
     }
 
     if (updates.description !== undefined && updates.description.trim().length < 10) {
@@ -956,8 +1055,11 @@ class ProductService {
     await docRef.update(updates);
     const updated = await docRef.get();
     const updatedData = updated.data();
+    if (variantsChanged || data.stockQuantity !== undefined || data.name !== undefined) {
+      await this._syncProductInventory(db, updatedData);
+    }
     generateProductHtmlPage(updatedData);
-    return updatedData;
+    return this._hydrateSingleProductStock(db, updatedData);
   }
 
   async deleteProduct(id, adminUser) {

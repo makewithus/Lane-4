@@ -141,7 +141,10 @@ class CategoryService {
       'racing-caps': ['racing cap', 'racing-cap'],
       'racing-cap': ['racing cap', 'racing-caps'],
       'combos': ['combo-offers', 'combo offers'],
-      'combo-offers': ['combos', 'combo offers']
+      'combo-offers': ['combos', 'combo offers'],
+      'swimwear': ['racing-suits', 'racing-suit', 'racing suits', 'swim-suits', 'costumes'],
+      'racing-suits': ['swimwear', 'racing-suit', 'racing suits', 'swim-suits', 'costumes'],
+      'racing-suit': ['swimwear', 'racing-suits', 'racing suits', 'swim-suits', 'costumes']
     };
 
     const snap = await db.collection('categories')

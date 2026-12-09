@@ -32,6 +32,114 @@ const DEFAULT_SHOWCASE = {
       bio: 'International Masters medalist Swimmer , MBA in Finance and swim coach at VIBGYOR World Academy.',
       imageUrl: '6424266ea05809dff501d86e/lane4-mVXZfwNkZ68-640x960.jpg'
     }
+  ],
+  heroSlides: [
+    {
+      badge: 'SURGE LAUNCH SALE · UP TO 34% OFF',
+      title: 'Own your lane.\nSwim with Lane4!',
+      subtitle: 'Made by swimmers, for swimmers. Competition-tested SURGE goggles, Orbit Dome caps & launch bundles with tracked PAN India delivery.',
+      imageUrl: '6424266ea05809dff501d86e/lane4-E9PJO_vL3E8-1600.jpg',
+      primaryText: 'Shop Launch Offers',
+      primaryHref: 'shop.html',
+      secondaryText: 'Exclusive Combos · Save ₹419',
+      secondaryHref: 'category/detail.html?slug=combos',
+      productSlug: '',
+      ticker: 'SURGE Launch Offers — Up to 34% OFF on Racing Goggles & Orbit Dome Caps  •  Save ₹419 on Exclusive Combos',
+      alignRight: false
+    },
+    {
+      badge: 'EXCLUSIVE COMBOS · SAVE ₹419',
+      title: 'Cap + Goggle\nRace Day Bundles',
+      subtitle: 'Pair the SURGE Orbit Dome Racing Cap with Velocity Mirror (₹4,499) or Velocity Clear (₹4,299) goggles and save ₹419 off launch prices.',
+      imageUrl: '6424266ea05809dff501d86e/lane4-surge-cap-worn-1400.jpg',
+      primaryText: 'Shop All Combos',
+      primaryHref: 'category/detail.html?slug=combos',
+      secondaryText: 'Mirror Combo',
+      secondaryHref: 'product/detail.html?slug=surge-orbit-cap-velocity-mirror-combo',
+      productSlug: 'surge-orbit-cap-velocity-mirror-combo',
+      ticker: 'EXCLUSIVE COMBO OFFERS — Cap + Mirror Goggle ₹4,499 & Cap + Clear Goggle ₹4,299 (Save ₹419)',
+      alignRight: true
+    },
+    {
+      badge: 'LAUNCH OFFER · 34% OFF',
+      title: 'Surge Velocity\nMirror Goggle',
+      subtitle: 'Anti-fog UV rainbow mirror lenses engineered to cut outdoor glare, locked in by dual split silicone straps in Black or White.',
+      imageUrl: '6424266ea05809dff501d86e/lane4-nhbWwR_0oYY-1600.jpg',
+      primaryText: 'Shop Velocity Mirror',
+      primaryHref: 'product/detail.html?slug=surge-velocity-mirror-racing-goggle',
+      secondaryText: 'All Racing Goggles',
+      secondaryHref: 'category/detail.html?slug=goggles',
+      productSlug: 'surge-velocity-mirror-racing-goggle',
+      ticker: 'Surge Velocity Mirror Racing Goggle — ₹1,949 (MRP ₹2,949 · 34% OFF)  •  Black & White Strap Editions',
+      alignRight: true
+    },
+    {
+      badge: 'LAUNCH OFFER · 34% OFF',
+      title: 'Surge Velocity\nClear Goggle',
+      subtitle: 'Crystal-clear ice-blue optical lenses paired with signature white SURGE split straps for razor-sharp wall vision in indoor pools.',
+      imageUrl: '6424266ea05809dff501d86e/lane4-W2oKzevjPwA-1920.jpg',
+      primaryText: 'Shop Velocity Clear',
+      primaryHref: 'product/detail.html?slug=surge-velocity-clear-racing-goggle',
+      secondaryText: 'Combo With Cap · ₹4,299',
+      secondaryHref: 'product/detail.html?slug=surge-orbit-cap-velocity-clear-combo',
+      productSlug: 'surge-velocity-clear-racing-goggle',
+      ticker: 'Surge Velocity Clear Racing Goggle — ₹1,749 (MRP ₹2,649 · 34% OFF)  •  Built for Indoor & Dawn Sets',
+      alignRight: false
+    },
+    {
+      badge: 'LAUNCH OFFER · 24% OFF',
+      title: 'SURGE Orbit Dome\nRacing Cap',
+      subtitle: 'Sculpted wrinkle-free dome silhouette, concentric Orbit contours, and an anti-slip inner lining built for high-speed race days.',
+      imageUrl: '6424266ea05809dff501d86e/lane4-surge-cap-poolside-1536.jpg',
+      primaryText: 'Shop Orbit Dome Cap',
+      primaryHref: 'product/detail.html?slug=surge-orbit-dome-racing-cap',
+      secondaryText: 'Browse Racing Caps',
+      secondaryHref: 'category/detail.html?slug=racing-caps',
+      productSlug: 'surge-orbit-dome-racing-cap',
+      ticker: 'SURGE Orbit Dome Racing Cap — ₹2,969 (MRP ₹3,899 · 24% OFF)  •  Sculpted Hydrodynamic Silicone Dome',
+      alignRight: false
+    },
+    {
+      badge: '22% OFF · FREE SHIPPING ₹1,999+',
+      title: 'Race Ready.\nShipped PAN India.',
+      subtitle: 'Classic Mirror Racing Goggles (₹1,399) and competition swim gear dispatched directly from Nagpur with express delivery across India.',
+      imageUrl: '6424266ea05809dff501d86e/lane4-poJg8y3Bgfc-1600.jpg',
+      primaryText: 'Explore Full Store',
+      primaryHref: 'shop.html',
+      secondaryText: 'View Mirror Goggles',
+      secondaryHref: 'product/detail.html?slug=mirror-racing-goggles',
+      productSlug: 'mirror-racing-goggles',
+      ticker: 'Mirror Racing Goggles — ₹1,399 (MRP ₹1,799 · 22% OFF)  •  Free PAN India Express Shipping on Orders ₹1,999+',
+      alignRight: false
+    }
+  ],
+  categoryCards: [
+    {
+      title: 'Swimwear Collection',
+      categorySlug: 'swimwear',
+      ctaText: 'Shop',
+      imageUrl: '6424266ea05809dff501d86e/lane4-swimwear-800.jpg'
+    },
+    {
+      title: 'Swimming Goggles',
+      categorySlug: 'swimming-goggles',
+      ctaText: 'Shop',
+      imageUrl: '6424266ea05809dff501d86e/lane4-goggles-card.svg'
+    },
+    {
+      title: 'Racing Caps',
+      categorySlug: 'racing-cap',
+      ctaText: 'Shop',
+      imageUrl: '6424266ea05809dff501d86e/lane4-racing-cap-800.jpg'
+    }
+  ],
+  brands: [
+    { slug: 'surge', name: 'SURGE', keyword: 'surge', stocked: true, logo: '6424266ea05809dff501d86e/brands/surge.png' },
+    { slug: 'arena', name: 'Arena', keyword: 'arena', stocked: false, logo: '6424266ea05809dff501d86e/brands/arena.png' },
+    { slug: 'speedo', name: 'Speedo', keyword: 'speedo', stocked: false, logo: '6424266ea05809dff501d86e/brands/speedo.png' },
+    { slug: 'tyr', name: 'TYR', keyword: 'tyr', stocked: false, logo: '6424266ea05809dff501d86e/brands/tyr.png' },
+    { slug: 'mad-wave', name: 'Mad Wave', keyword: 'mad wave', stocked: false, logo: '6424266ea05809dff501d86e/brands/mad-wave.png' },
+    { slug: 'finis', name: 'FINIS', keyword: 'finis', stocked: false, logo: '6424266ea05809dff501d86e/brands/finis.png' }
   ]
 };
 
@@ -43,6 +151,86 @@ function sanitizeSafeUrl(value, fallback = '') {
     return fallback;
   }
   return raw;
+}
+
+function toSlugSafe(val) {
+  return String(val || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+}
+
+function normalizeHeroSlidesList(list, fallback) {
+  if (!Array.isArray(list)) return null;
+  const cleaned = list
+    .filter(item => item && typeof item === 'object')
+    .map((item, idx) => {
+      const def = DEFAULT_SHOWCASE.heroSlides[idx] || DEFAULT_SHOWCASE.heroSlides[0];
+      const title = String(item.title ?? '').trim() || def.title;
+      const imageUrl = sanitizeSafeUrl(item.imageUrl, def.imageUrl);
+      const primaryText = String(item.primaryText ?? '').trim() || def.primaryText;
+      const primaryHref = sanitizeSafeUrl(item.primaryHref, 'shop.html');
+      const secondaryText = String(item.secondaryText ?? '').trim();
+      const secondaryHref = secondaryText ? sanitizeSafeUrl(item.secondaryHref, 'shop.html') : '';
+      return {
+        badge: String(item.badge ?? '').trim(),
+        title,
+        subtitle: String(item.subtitle ?? '').trim(),
+        imageUrl,
+        primaryText,
+        primaryHref,
+        secondaryText,
+        secondaryHref,
+        productSlug: toSlugSafe(item.productSlug),
+        ticker: String(item.ticker ?? '').trim(),
+        alignRight: Boolean(item.alignRight)
+      };
+    })
+    .filter(s => s.title && s.imageUrl);
+  return cleaned.length ? cleaned : fallback;
+}
+
+function normalizeCategoryCardsList(list, fallback) {
+  if (!Array.isArray(list)) return null;
+  const cleaned = list
+    .filter(item => item && typeof item === 'object')
+    .map((item, idx) => {
+      const def = DEFAULT_SHOWCASE.categoryCards[idx] || { title: 'Shop Collection', categorySlug: 'shop', ctaText: 'Shop', imageUrl: '6424266ea05809dff501d86e/lane4-swimwear-800.jpg' };
+      const title = String(item.title ?? '').trim();
+      if (!title) return null;
+      const rawTarget = sanitizeSafeUrl(item.categorySlug ?? item.ctaHref ?? '', '');
+      const cleanSlug = rawTarget && !/^https?:\/\//i.test(rawTarget) && !rawTarget.includes('.html') && !rawTarget.startsWith('/')
+        ? toSlugSafe(rawTarget)
+        : rawTarget;
+      return {
+        title,
+        categorySlug: cleanSlug || toSlugSafe(title) || def.categorySlug,
+        ctaText: String(item.ctaText ?? '').trim() || 'Shop',
+        imageUrl: sanitizeSafeUrl(item.imageUrl, def.imageUrl)
+      };
+    })
+    .filter(Boolean);
+  return cleaned.length ? cleaned : fallback;
+}
+
+function normalizeBrandsList(list, fallback) {
+  if (!Array.isArray(list)) return null;
+  const seen = new Set();
+  const cleaned = [];
+  list.forEach(item => {
+    if (!item || typeof item !== 'object') return;
+    const name = String(item.name ?? '').trim();
+    if (!name) return;
+    const slug = toSlugSafe(item.slug || name);
+    if (!slug || seen.has(slug)) return;
+    seen.add(slug);
+    const defMatch = DEFAULT_SHOWCASE.brands.find(b => b.slug === slug);
+    cleaned.push({
+      slug,
+      name,
+      keyword: String(item.keyword ?? '').trim().toLowerCase() || name.toLowerCase(),
+      stocked: Boolean(item.stocked),
+      logo: sanitizeSafeUrl(item.logo, defMatch ? defMatch.logo : '6424266ea05809dff501d86e/lane4-logo.png')
+    });
+  });
+  return cleaned.length ? cleaned : fallback;
 }
 
 function mergeShowcase(existingShowcase, incomingShowcase) {
@@ -75,10 +263,22 @@ function mergeShowcase(existingShowcase, incomingShowcase) {
     founders.push(mergeObj(defItem, prevItem, nextItem, ['imageUrl'], ['name', 'imageUrl']));
   }
 
+  const baseHeroSlides = normalizeHeroSlidesList(cur.heroSlides, DEFAULT_SHOWCASE.heroSlides) || DEFAULT_SHOWCASE.heroSlides;
+  const heroSlides = normalizeHeroSlidesList(inc.heroSlides, baseHeroSlides) || baseHeroSlides;
+
+  const baseCategoryCards = normalizeCategoryCardsList(cur.categoryCards, DEFAULT_SHOWCASE.categoryCards) || DEFAULT_SHOWCASE.categoryCards;
+  const categoryCards = normalizeCategoryCardsList(inc.categoryCards, baseCategoryCards) || baseCategoryCards;
+
+  const baseBrands = normalizeBrandsList(cur.brands, DEFAULT_SHOWCASE.brands) || DEFAULT_SHOWCASE.brands;
+  const brands = normalizeBrandsList(inc.brands, baseBrands) || baseBrands;
+
   return {
     spotlight: mergeObj(DEFAULT_SHOWCASE.spotlight, cur.spotlight, inc.spotlight, ['imageUrl', 'ctaHref'], ['title', 'ctaText', 'ctaHref', 'imageUrl']),
     story: mergeObj(DEFAULT_SHOWCASE.story, cur.story, inc.story, ['imageUrl', 'ctaHref'], ['label', 'headline', 'ctaText', 'ctaHref', 'imageUrl']),
-    founders
+    founders,
+    heroSlides,
+    categoryCards,
+    brands
   };
 }
 

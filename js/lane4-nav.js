@@ -6,7 +6,7 @@
   if (window.__LANE4_NAV_INITIALIZED__) return;
   window.__LANE4_NAV_INITIALIZED__ = true;
 
-  const BRANDS = [
+  let BRANDS = [
     { slug: 'surge', name: 'SURGE', keyword: 'surge', stocked: true, logo: '6424266ea05809dff501d86e/brands/surge.png' },
     { slug: 'arena', name: 'Arena', keyword: 'arena', stocked: false, logo: '6424266ea05809dff501d86e/brands/arena.png' },
     { slug: 'speedo', name: 'Speedo', keyword: 'speedo', stocked: false, logo: '6424266ea05809dff501d86e/brands/speedo.png' },
@@ -14,6 +14,10 @@
     { slug: 'mad-wave', name: 'Mad Wave', keyword: 'mad wave', stocked: false, logo: '6424266ea05809dff501d86e/brands/mad-wave.png' },
     { slug: 'finis', name: 'FINIS', keyword: 'finis', stocked: false, logo: '6424266ea05809dff501d86e/brands/finis.png' }
   ];
+
+  window.LANE4 = window.LANE4 || {};
+  window.LANE4.BRANDS = BRANDS;
+  window.LANE4.getBrandsConfig = () => BRANDS;
 
   const TRENDING_SEARCHES = [
     { label: 'Mirror Racing Goggles', query: 'Mirror' },
@@ -471,6 +475,49 @@
       document.body.appendChild(drawerBackdrop);
       document.body.appendChild(drawer);
     }
+
+    function buildAlphaBrandsHtml() {
+      return [...BRANDS].sort((a, b) => a.name.localeCompare(b.name)).map(b => `
+        <a href="${buildBrandHref(b.slug)}" class="lane4-drawer-item lane4-drawer-item--subtle">
+          <span class="lane4-drawer-item-left">
+            <span>${escapeHtml(b.name)}</span>
+            ${b.stocked ? '<span class="lane4-brand-badge lane4-brand-badge--inline">In Stock</span>' : ''}
+          </span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="9 18 15 12 9 6"></polyline></svg>
+        </a>
+      `).join('');
+    }
+
+    function refreshNavBrandElements() {
+      const bpGrid = desktopBrandsPanel ? desktopBrandsPanel.querySelector('.lane4-bp-grid') : null;
+      if (bpGrid) bpGrid.innerHTML = buildBrandTilesHtml('lane4-bp-card');
+      const dGrid = drawer ? drawer.querySelector('.lane4-drawer-brands-grid') : null;
+      if (dGrid) dGrid.innerHTML = buildBrandTilesHtml('lane4-db-card');
+      const dAlpha = drawer ? drawer.querySelector('.lane4-drawer-alpha-list') : null;
+      if (dAlpha) dAlpha.innerHTML = buildAlphaBrandsHtml();
+      const dPill = drawer ? drawer.querySelector('[data-drawer-open-brands] .lane4-drawer-pill') : null;
+      if (dPill) dPill.textContent = String(BRANDS.length).padStart(2, '0');
+    }
+
+    const loadConfigPromise = (window.LANE4 && typeof window.LANE4.getPublicConfig === 'function')
+      ? window.LANE4.getPublicConfig()
+      : apiGet('/config/public').catch(() => null);
+
+    Promise.resolve(loadConfigPromise).then(res => {
+      const liveBrands = res && res.data && res.data.store && res.data.store.showcase && res.data.store.showcase.brands;
+      if (Array.isArray(liveBrands) && liveBrands.length) {
+        BRANDS = liveBrands.map(b => ({
+          slug: String(b.slug || '').trim(),
+          name: String(b.name || '').trim(),
+          keyword: String(b.keyword || b.name || '').trim().toLowerCase(),
+          stocked: Boolean(b.stocked),
+          logo: String(b.logo || '6424266ea05809dff501d86e/lane4-logo.png').trim()
+        })).filter(b => b.slug && b.name);
+        window.LANE4.BRANDS = BRANDS;
+        refreshNavBrandElements();
+        window.dispatchEvent(new CustomEvent('lane4:brands-updated', { detail: BRANDS }));
+      }
+    }).catch(() => {});
 
     // Hydrate dynamic categories inside drawer asynchronously
     const drawerCatHost = drawer.querySelector('[data-drawer-categories]');
