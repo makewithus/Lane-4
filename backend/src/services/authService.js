@@ -4,6 +4,7 @@ const { config } = require('../config/environment');
 const { sendMail, wrapBrandedTemplate } = require('../config/email');
 const { hashPassword, sanitizeUserRecord } = require('../utils/passwordHash');
 const { logger } = require('../utils/logger');
+const { escapeHtml } = require('../utils/htmlSafe');
 
 function normalizeIndianPhoneBackend(phone) {
   if (!phone) return '';
@@ -109,7 +110,7 @@ class AuthService {
       subject: 'Welcome to The Lane4 Performance Store!',
       templateName: 'welcome',
       html: wrapBrandedTemplate(
-        `Welcome to LANE4, ${displayName.trim()}!`,
+        `Welcome to LANE4, ${escapeHtml(displayName.trim())}!`,
         `
           <p>We're thrilled to welcome you to The Lane4 Performance Store family.</p>
           <p>Founded by national medalist swimmers in Nagpur, LANE4 is dedicated to bringing you competition-tested goggles, dome racing caps, hydrodynamic jammers, and swimming training accessories.</p>
@@ -281,7 +282,7 @@ class AuthService {
         html: wrapBrandedTemplate(
           'Password Reset Request',
           `
-            <p>Hi ${userData.displayName || 'Swimmer'},</p>
+            <p>Hi ${escapeHtml(userData.displayName || 'Swimmer')},</p>
             <p>We received a request to reset the password for your LANE4 customer account.</p>
             <p>Click the link below or paste it into your browser to choose a new password. This link is valid for 1 hour and can only be used once:</p>
             <p><a href="https://lane4swim.in/reset-password.html?token=${rawToken}" style="display:inline-block;padding:10px 18px;background:#000000;color:#ffffff;border-radius:6px;font-weight:700;text-decoration:none;">Reset My Password</a></p>
@@ -346,6 +347,20 @@ class AuthService {
       throw err;
     }
 
+    // Verify user account still exists and is active before updating password
+    const userDocCheck = await db.collection('users').doc(tokenData.uid).get();
+    if (!userDocCheck.exists) {
+      const err = new Error('Associated account was not found.');
+      err.statusCode = 404;
+      throw err;
+    }
+    const userDataCheck = userDocCheck.data() || {};
+    if (userDataCheck.isDeleted === true || userDataCheck.isActive === false || userDataCheck.status === 'suspended' || userDataCheck.status === 'deactivated') {
+      const err = new Error('This account has been deactivated.');
+      err.statusCode = 403;
+      throw err;
+    }
+
     // Hash new password with unique per-user salt and update user in Firestore
     const passwordHash = hashPassword(newPassword);
     const now = new Date();
@@ -406,7 +421,7 @@ class AuthService {
       html: wrapBrandedTemplate(
         'Verify Your Email Address',
         `
-          <p>Hi ${user.displayName || 'Swimmer'},</p>
+          <p>Hi ${escapeHtml(user.displayName || 'Swimmer')},</p>
           <p>Thank you for creating an account with The Lane4 Performance Store.</p>
           <p>Please confirm your email address by clicking the link below:</p>
           <p><a href="https://lane4swim.in/verify-email.html?token=${rawToken}" style="display:inline-block;padding:10px 18px;background:#000000;color:#ffffff;border-radius:6px;font-weight:700;text-decoration:none;">Verify Email Address</a></p>

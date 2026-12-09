@@ -170,8 +170,9 @@ class CartService {
       items = cartDoc.data().items || [];
     }
 
-    const itemId = `${productId}_${variant ? variant.variantId : 'default'}`;
-    const existingIndex = items.findIndex(it => it.itemId === itemId);
+    const canonicalProductId = product.id || productId;
+    const itemId = `${canonicalProductId}_${variant ? variant.variantId : 'default'}`;
+    const existingIndex = items.findIndex(it => it.itemId === itemId || (it.productId === canonicalProductId && (it.variantId || 'default') === (variant ? variant.variantId : 'default')));
 
     if (existingIndex > -1) {
       const newQty = items[existingIndex].quantity + qty;
@@ -363,11 +364,23 @@ class CartService {
     if (guestItems.length === 0) return;
 
     for (const item of guestItems) {
-      await this.addItem(customerId, null, {
-        productId: item.productId,
-        variantId: item.variantId,
-        quantity: item.quantity
-      });
+      try {
+        await this.addItem(customerId, null, {
+          productId: item.productId,
+          variantId: item.variantId,
+          quantity: item.quantity
+        });
+      } catch (mergeErr) {
+        if (mergeErr && mergeErr.code === 'INSUFFICIENT_STOCK' && item.quantity > 1) {
+          try {
+            await this.addItem(customerId, null, {
+              productId: item.productId,
+              variantId: item.variantId,
+              quantity: 1
+            });
+          } catch (_) {}
+        }
+      }
     }
 
     // Clean up anonymous guest cart

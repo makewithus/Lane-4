@@ -80,16 +80,36 @@ class AdminDashboardService {
     const totalCustomers = usersSnap.size;
 
     // 3. Products & Low Stock (Issue 18)
-    const productsSnap = await db.collection('products').where('isDeleted', '==', false).get();
-    const totalProducts = productsSnap.size;
+    const [allProductsSnap, inventorySnap] = await Promise.all([
+      db.collection('products').get(),
+      db.collection('inventory').get()
+    ]);
+    const deletedProductIds = new Set();
+    const deletedSkus = new Set();
+    const activeProductDocs = [];
+    for (const pDoc of allProductsSnap.docs) {
+      const pData = pDoc.data() || {};
+      if (pData.isDeleted === true) {
+        deletedProductIds.add(pDoc.id);
+        if (pData.id) deletedProductIds.add(pData.id);
+        if (pData.sku) deletedSkus.add(pData.sku);
+        if (Array.isArray(pData.variants)) {
+          pData.variants.forEach(v => { if (v && v.sku) deletedSkus.add(v.sku); });
+        }
+      } else {
+        activeProductDocs.push(pDoc);
+      }
+    }
+    const totalProducts = activeProductDocs.length;
 
-    const inventorySnap = await db.collection('inventory').get();
-    const inventoryItems = inventorySnap.docs.map(d => d.data());
+    const inventoryItems = inventorySnap.docs
+      .map(d => d.data())
+      .filter(it => it && !(it.productId && deletedProductIds.has(it.productId)) && !(it.sku && deletedSkus.has(it.sku)));
     let lowStockCount = 0;
     if (inventoryItems.length > 0) {
       lowStockCount = inventoryItems.filter(it => (it.availableQuantity !== undefined ? it.availableQuantity : 0) <= (it.lowStockThreshold !== undefined ? it.lowStockThreshold : 5)).length;
     } else {
-      productsSnap.docs.forEach(doc => {
+      activeProductDocs.forEach(doc => {
         const prod = doc.data();
         if (prod.variants && prod.variants.length > 0) {
           lowStockCount += prod.variants.filter(v => (v.stockQuantity !== undefined ? v.stockQuantity : 0) <= (v.lowStockThreshold !== undefined ? v.lowStockThreshold : 5)).length;

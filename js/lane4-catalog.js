@@ -389,7 +389,7 @@
     productGrid.appendChild(emptyEl);
   }
 
-  function renderShopFilterBanner(brandInfo, rawBrand, rawSearch, count, isInSubfolder) {
+  function renderShopFilterBanner(brandInfo, rawBrand, rawSearch, rawCat, count, isInSubfolder) {
     const heroShop = document.querySelector('.hero-shop');
     if (!heroShop) return;
     const shopHref = window.location.protocol !== 'file:' ? '/shop.html' : (isInSubfolder ? '../shop.html' : 'shop.html');
@@ -398,6 +398,7 @@
     const descEl = heroShop.querySelector('.hs-text-wrapper .paragraph-16px, .hs-inner .paragraph-16px');
     const breadcrumbCurrent = heroShop.querySelector('.breadcrumbs a.w--current div, .breadcrumbs a:last-child div');
     const brandName = brandInfo ? brandInfo.name : humanizeSlug(rawBrand);
+    const catName = rawCat ? humanizeSlug(rawCat) : '';
 
     if (brandInfo || rawBrand) {
       if (titleEl) titleEl.textContent = brandName;
@@ -417,6 +418,15 @@
       }
       if (breadcrumbCurrent) breadcrumbCurrent.textContent = `Search: ${rawSearch}`;
       document.title = `Search: ${rawSearch} | The Lane4 Performance Store`;
+    } else if (catName) {
+      if (titleEl) titleEl.textContent = catName;
+      if (descEl) {
+        descEl.textContent = count > 0
+          ? `Explore ${count} ${catName} product${count === 1 ? '' : 's'} with PAN India delivery.`
+          : `Browse ${catName} swimming gear at The Lane4 Performance Store.`;
+      }
+      if (breadcrumbCurrent) breadcrumbCurrent.textContent = `Categories / ${catName}`;
+      document.title = `${catName} | The Lane4 Performance Store`;
     }
 
     heroShop.querySelectorAll('.hs-content, .filtering, .title-h1, .display-big').forEach(el => {
@@ -430,7 +440,9 @@
     const bar = document.createElement('div');
     bar.id = 'lane4-active-filter-bar';
     bar.className = 'lane4-shop-filter-bar';
-    const labelText = (brandInfo || rawBrand) ? `Brand: ${brandName}` : `Search: "${rawSearch}"`;
+    const labelText = (brandInfo || rawBrand)
+      ? `Brand: ${brandName}`
+      : (rawSearch ? `Search: "${rawSearch}"` : `Category: ${catName}`);
     bar.innerHTML = `
       <div class="lane4-sfb-left">
         <span class="lane4-sfb-pill">${escapeHtml(labelText)}</span>
@@ -442,7 +454,7 @@
     filterHost.insertAdjacentElement('afterend', bar);
   }
 
-  function renderShopFilteredEmptyState(productGrid, brandInfo, rawBrand, rawSearch, isInSubfolder) {
+  function renderShopFilteredEmptyState(productGrid, brandInfo, rawBrand, rawSearch, rawCat, isInSubfolder) {
     const shopHref = window.location.protocol !== 'file:' ? '/shop.html' : (isInSubfolder ? '../shop.html' : 'shop.html');
     const surgeHref = `${shopHref}?brand=surge`;
     const emptyEl = document.createElement('div');
@@ -462,12 +474,21 @@
           <a href="${surgeHref}" class="lane4-fe-btn lane4-fe-btn--secondary">Shop SURGE Gear</a>
         </div>
       `;
-    } else {
+    } else if (rawSearch) {
       emptyEl.innerHTML = `
         <p class="lane4-fe-title">No products matching "${escapeHtml(rawSearch)}"</p>
         <p class="lane4-fe-desc">Try searching for goggles, racing caps, or combos — or browse our complete store collection.</p>
         <div class="lane4-fe-actions">
           <a href="${shopHref}" class="lane4-fe-btn lane4-fe-btn--primary">Clear Search &amp; View All</a>
+        </div>
+      `;
+    } else {
+      const catName = humanizeSlug(rawCat || 'category');
+      emptyEl.innerHTML = `
+        <p class="lane4-fe-title">No products under ${escapeHtml(catName)} yet</p>
+        <p class="lane4-fe-desc">New ${escapeHtml(catName)} gear is on the way. Explore our full store collection below.</p>
+        <div class="lane4-fe-actions">
+          <a href="${shopHref}" class="lane4-fe-btn lane4-fe-btn--primary">View All Products</a>
         </div>
       `;
     }
@@ -556,7 +577,7 @@
     }
 
     try {
-      const res = await window.lane4ApiRequest('/products');
+      const res = await window.lane4ApiRequest('/products?limit=200');
       if (categoryNotFound) return;
       if (!res || res.success === false) return;
       const products = (res.data && Array.isArray(res.data.products) ? res.data.products : null) ||
@@ -615,12 +636,17 @@
       const lowerSearchTerm = rawSearch ? rawSearch.toLowerCase() : '';
 
       function matchesShopFilters(p) {
+        if (currentCatSlug && !matchesCat(p)) {
+          return false;
+        }
         if (normalizedBrandParam) {
           const cleanPBrand = normalizeSlugStr(p.brand);
+          const rawPBrandLower = String(p.brand || '').toLowerCase().trim();
           const brandKw = activeBrandInfo ? String(activeBrandInfo.keyword || activeBrandInfo.name || '').toLowerCase() : rawBrand.toLowerCase();
+          const brandFieldHit = Boolean(cleanPBrand && (cleanPBrand === normalizedBrandParam || (brandKw && rawPBrandLower.includes(brandKw))));
           const nameHit = p.name && brandKw && p.name.toLowerCase().includes(brandKw);
           const slugHit = p.slug && normalizeSlugStr(p.slug).includes(normalizedBrandParam);
-          if (!(cleanPBrand === normalizedBrandParam || nameHit || slugHit)) {
+          if (!(brandFieldHit || nameHit || slugHit)) {
             return false;
           }
         }
@@ -639,9 +665,9 @@
         return true;
       }
 
-      if (isShopPage && (normalizedBrandParam || lowerSearchTerm)) {
+      if (isShopPage && (normalizedBrandParam || lowerSearchTerm || currentCatSlug)) {
         const filteredShopProducts = products.filter(p => p.isPublished !== false && !p.isDeleted && matchesShopFilters(p));
-        renderShopFilterBanner(activeBrandInfo, rawBrand, rawSearch, filteredShopProducts.length, isInSubfolder);
+        renderShopFilterBanner(activeBrandInfo, rawBrand, rawSearch, currentCatSlug, filteredShopProducts.length, isInSubfolder);
       }
 
       // Remove legacy "Discover other products" section if present in cached DOM
@@ -753,8 +779,8 @@
           if (productGrid.children.length === 0) {
             if (isCategoryGrid) {
               renderCategoryEmptyState(productGrid, isInSubfolder);
-            } else if (normalizedBrandParam || lowerSearchTerm) {
-              renderShopFilteredEmptyState(productGrid, activeBrandInfo, rawBrand, rawSearch, isInSubfolder);
+            } else if (normalizedBrandParam || lowerSearchTerm || currentCatSlug) {
+              renderShopFilteredEmptyState(productGrid, activeBrandInfo, rawBrand, rawSearch, currentCatSlug, isInSubfolder);
             } else {
               const emptyEl = document.createElement('div');
               emptyEl.style.cssText = 'text-align:center;padding:48px 20px;grid-column:1/-1;color:#525252;font-size:14px;width:100%;border:1px solid #e5e5e5;background:#fafafa;border-radius:0px;';

@@ -366,10 +366,14 @@ var formatDateString = window.formatDateString || formatDateTime;
     }, 5000);
   }
 
+  let inactivityListenersAttached = false;
   function startInactivityWatchers() {
-    ['mousedown', 'mousemove', 'keydown', 'scroll', 'touchstart', 'click'].forEach(evt => {
-      window.addEventListener(evt, recordAdminActivity, { passive: true });
-    });
+    if (!inactivityListenersAttached) {
+      inactivityListenersAttached = true;
+      ['mousedown', 'mousemove', 'keydown', 'scroll', 'touchstart', 'click'].forEach(evt => {
+        window.addEventListener(evt, recordAdminActivity, { passive: true });
+      });
+    }
 
     if (sessionTimeoutInterval) clearInterval(sessionTimeoutInterval);
     sessionTimeoutInterval = setInterval(evaluateSessionValidity, 15000);
@@ -732,8 +736,10 @@ var formatDateString = window.formatDateString || formatDateTime;
     const initialView = getInitialView();
     switchView(initialView, true);
 
-    // Initial background sync and real-time polling for pending payments
-    startPaymentPolling();
+    // Initial background sync and real-time polling for permitted roles
+    if (hasAdminPermission('payments:read') || hasAdminPermission('orders:read') || hasAdminPermission('returns:read')) {
+      startPaymentPolling();
+    }
   }
 
   // --- MOBILE DRAWER NAVIGATION ---
@@ -912,7 +918,7 @@ var formatDateString = window.formatDateString || formatDateTime;
     if (type === 'dashboard') {
       return `
         <div style="animation:adminPulse 1.2s ease-in-out infinite;">
-          <div class="metrics-grid">
+          <div class="stats-grid">
             <div class="stat-card" style="height:115px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:0px;"></div>
             <div class="stat-card" style="height:115px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:0px;"></div>
             <div class="stat-card" style="height:115px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:0px;"></div>
@@ -1055,9 +1061,9 @@ var formatDateString = window.formatDateString || formatDateTime;
       <div>${bodyHtml}</div>
     `;
     enhanceAdminModalSelects(modalBody);
+    modal.style.display = 'flex';
     const modalContent = document.getElementById('admin-modal-content');
     if (modalContent) modalContent.scrollTop = 0;
-    modal.style.display = 'flex';
     document.body.classList.add('modal-open');
     document.documentElement.classList.add('modal-open');
   }
@@ -1121,12 +1127,12 @@ var formatDateString = window.formatDateString || formatDateTime;
 
   // --- AUTHENTICATED CSV EXPORTS ---
   async function downloadAdminCsv(endpoint, defaultFilename) {
-    showTopLoader();
     const token = localStorage.getItem('lane4_admin_token');
     if (!token) {
       showToast('Authentication required. Please sign in.', 'error');
       return;
     }
+    showTopLoader();
     const baseUrl = (window.LANE4_CONFIG && window.LANE4_CONFIG.API_BASE_URL) || '/api';
     const url = `${baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
 
@@ -1545,9 +1551,9 @@ var formatDateString = window.formatDateString || formatDateTime;
                 </svg>
               `}
             </div>
-            <div>
+            <div style="padding-right:44px;min-width:0;">
               <div style="font-size:16px;font-weight:800;color:${isDanger ? '#991b1b' : '#111111'};margin-bottom:4px;">${title}</div>
-              <div style="font-size:13.5px;color:${isDanger ? '#7f1d1d' : '#475569'};line-height:1.5;">${message}</div>
+              <div style="font-size:13.5px;color:${isDanger ? '#7f1d1d' : '#475569'};line-height:1.5;word-break:break-word;">${message}</div>
             </div>
           </div>
 
@@ -1699,14 +1705,19 @@ var formatDateString = window.formatDateString || formatDateTime;
       window._lane4ToastTimeout = setTimeout(hideToast, 2200);
     };
 
-    // Clicking toast opens relevant management view
-    toast.style.cursor = 'pointer';
-    toast.onclick = (e) => {
-      if (e.target.closest('button')) return;
-      if (typeof switchView === 'function') {
-        switchView('payments', true);
-      }
-    };
+    // Only payment verification notifications navigate to Payments when clicked
+    if (customTitle === 'PAYMENT TO BE VERIFIED') {
+      toast.style.cursor = 'pointer';
+      toast.onclick = (e) => {
+        if (e.target.closest('button')) return;
+        if (typeof switchView === 'function' && hasAdminPermission('payments:read')) {
+          switchView('payments', true);
+        }
+      };
+    } else {
+      toast.style.cursor = 'default';
+      toast.onclick = null;
+    }
 
     void toast.offsetWidth;
     toast.style.opacity = '1';
@@ -1738,7 +1749,7 @@ var formatDateString = window.formatDateString || formatDateTime;
 
   async function checkPendingPaymentsRealtime(allowToast = true) {
     const adminToken = localStorage.getItem('lane4_admin_token');
-    if (!adminToken) return;
+    if (!adminToken || !hasAdminPermission('payments:read')) return;
     if (isCheckingPayments) return;
     isCheckingPayments = true;
 
@@ -1795,6 +1806,7 @@ var formatDateString = window.formatDateString || formatDateTime;
   window.notifyOrderUpdated = notifyOrderUpdated;
 
   async function quietRefreshOrders() {
+    if (!localStorage.getItem('lane4_admin_token') || !hasAdminPermission('orders:read')) return;
     try {
       const res = await window.lane4ApiRequest('/admin/orders');
       const allOrders = res.data || [];
@@ -1803,12 +1815,15 @@ var formatDateString = window.formatDateString || formatDateTime;
       const newDigest = allOrders.map(o => `${o.orderId || o.id}_${o.status}_${o.paymentStatus}_${o.refundStatus}_${o.fulfillment && o.fulfillment.trackingNumber}`).join('|');
       if (prevDigest !== newDigest) {
         window.currentOrders = allOrders;
-        loadOrders(true);
+        if ((currentView || window.currentView) === 'orders') {
+          loadOrders(true);
+        }
       }
     } catch (_) {}
   }
 
   async function quietRefreshReturns() {
+    if (!localStorage.getItem('lane4_admin_token') || !hasAdminPermission('returns:read')) return;
     try {
       const res = await window.lane4ApiRequest('/admin/returns');
       const allReturns = res.data || [];
@@ -1816,7 +1831,7 @@ var formatDateString = window.formatDateString || formatDateTime;
       const newDigest = allReturns.map(r => `${r.docId || r.id}_${r.status}_${r.adminNotes}`).join('|');
       if (prevDigest !== newDigest) {
         window.currentReturns = allReturns;
-        if (typeof loadReturns === 'function') {
+        if ((currentView || window.currentView) === 'returns' && typeof loadReturns === 'function') {
           loadReturns(true);
         }
       }
@@ -1826,8 +1841,13 @@ var formatDateString = window.formatDateString || formatDateTime;
 
   function startPaymentPolling() {
     if (paymentPollingTimer) clearInterval(paymentPollingTimer);
+    if (!localStorage.getItem('lane4_admin_token')) return;
     checkPendingPaymentsRealtime(true);
     paymentPollingTimer = setInterval(() => {
+      if (!localStorage.getItem('lane4_admin_token')) {
+        stopPaymentPolling();
+        return;
+      }
       // Pause polling when tab is hidden to save client bandwidth & server resources
       if (typeof document !== 'undefined' && document.hidden) return;
       checkPendingPaymentsRealtime(true);
@@ -1843,7 +1863,7 @@ var formatDateString = window.formatDateString || formatDateTime;
   // Immediately refresh on tab focus when returning from another tab
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) {
+      if (!document.hidden && localStorage.getItem('lane4_admin_token')) {
         checkPendingPaymentsRealtime(true);
         const active = currentView || window.currentView;
         if (active === 'orders') {
@@ -1857,6 +1877,7 @@ var formatDateString = window.formatDateString || formatDateTime;
 
   if (adminOrderSyncChannel) {
     adminOrderSyncChannel.onmessage = function (event) {
+      if (!localStorage.getItem('lane4_admin_token')) return;
       if (event && event.data) {
         if (event.data.type === 'order_updated') {
           quietRefreshOrders();
@@ -1870,6 +1891,7 @@ var formatDateString = window.formatDateString || formatDateTime;
     };
   }
   window.addEventListener('storage', function (e) {
+    if (!localStorage.getItem('lane4_admin_token')) return;
     if (e.key === 'lane4_order_updated' || e.key === 'lane4_return_updated') {
       quietRefreshOrders();
       quietRefreshReturns();
@@ -2149,6 +2171,8 @@ var formatDateString = window.formatDateString || formatDateTime;
                       const proofUrl = p.proofScreenshot && p.proofScreenshot.secureUrl ? resolveProofUrl(p.proofScreenshot.secureUrl) : '';
                       const flags = p.utrFlags || {};
                       const warnings = Array.isArray(flags.warnings) ? flags.warnings : [];
+                      const payStatus = String(p.status || 'awaiting_payment');
+                      const safePayId = escapeHtml(p.paymentId || '');
                       return `
                         <tr>
                           <td><strong>#${escapeHtml(p.orderNumber || p.orderId)}</strong></td>
@@ -2169,8 +2193,8 @@ var formatDateString = window.formatDateString || formatDateTime;
                           <td style="vertical-align:middle;">
                             ${proofUrl ? `
                               <div style="display:inline-flex;align-items:center;gap:10px;">
-                                <div style="position:relative;cursor:pointer;flex-shrink:0;" onclick="viewPaymentDetail('${p.paymentId}')" title="Click to inspect uploaded customer screenshot">
-                                  <img src="${proofUrl}" 
+                                <div style="position:relative;cursor:pointer;flex-shrink:0;" onclick="viewPaymentDetail('${safePayId}')" title="Click to inspect uploaded customer screenshot">
+                                  <img src="${escapeHtml(proofUrl)}"
                                        alt="Payment Screenshot" 
                                        style="width:48px;height:48px;object-fit:cover;border-radius:0px;border:1px solid #cbd5e1;background:#111111;box-shadow:0 1px 3px rgba(0,0,0,0.1);display:block;"
                                        onerror="this.onerror=null;this.src='data:image/svg+xml;utf8,<svg xmlns=\\'http://www.w3.org/2000/svg\\' width=\\'48\\' height=\\'48\\' fill=\\'%2394a3b8\\' viewBox=\\'0 0 24 24\\'><path d=\\'M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z\\'/></svg>';" />
@@ -2179,12 +2203,12 @@ var formatDateString = window.formatDateString || formatDateTime;
                                   </span>
                                 </div>
                                 <div>
-                                  <button type="button" class="btn btn-outline" style="padding:4px 9px;font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px;" onclick="viewPaymentDetail('${p.paymentId}')">
+                                  <button type="button" class="btn btn-outline" style="padding:4px 9px;font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;gap:5px;" onclick="viewPaymentDetail('${safePayId}')">
                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                                     <span>Inspect Proof</span>
                                   </button>
                                   <div style="margin-top:2px;">
-                                    <a href="${proofUrl}" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:#0284c7;text-decoration:none;font-weight:600;display:inline-flex;align-items:center;gap:3px;" onclick="event.stopPropagation();">
+                                    <a href="${escapeHtml(proofUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:#0284c7;text-decoration:none;font-weight:600;display:inline-flex;align-items:center;gap:3px;" onclick="event.stopPropagation();">
                                       <span>Open Original</span>
                                       <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
                                     </a>
@@ -2197,38 +2221,38 @@ var formatDateString = window.formatDateString || formatDateTime;
                                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
                                   Awaiting Upload
                                 </span>
-                                <button type="button" class="btn btn-outline" style="padding:3px 8px;font-size:11px;font-weight:700;display:inline-flex;align-items:center;gap:4px;" onclick="viewPaymentDetail('${p.paymentId}')">
+                                <button type="button" class="btn btn-outline" style="padding:3px 8px;font-size:11px;font-weight:700;display:inline-flex;align-items:center;gap:4px;" onclick="viewPaymentDetail('${safePayId}')">
                                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                                   <span>Upload</span>
                                 </button>
                               </div>
                             `}
                           </td>
-                          <td><span class="badge badge-${p.status}">${p.status.replace(/_/g, ' ')}</span></td>
+                          <td><span class="badge badge-${escapeHtml(payStatus)}">${escapeHtml(payStatus.replace(/_/g, ' '))}</span></td>
                           <td style="font-size:12px;color:#64748b;white-space:nowrap;">${formatDateTime(p.createdAt)}</td>
                           <td>
-                            ${p.status === 'verification_pending' ? `
+                            ${payStatus === 'verification_pending' ? `
                               <div style="display:flex;gap:6px;">
-                                <button class="btn btn-success" style="padding:6px 10px;font-size:12px;display:inline-flex;align-items:center;gap:5px;" onclick="approvePayment('${p.paymentId}')">
+                                <button class="btn btn-success" style="padding:6px 10px;font-size:12px;display:inline-flex;align-items:center;gap:5px;" onclick="approvePayment('${safePayId}')">
                                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
                                   <span>Approve</span>
                                 </button>
-                                <button class="btn btn-danger" style="padding:6px 10px;font-size:12px;display:inline-flex;align-items:center;gap:5px;" onclick="rejectPayment('${p.paymentId}')">
+                                <button class="btn btn-danger" style="padding:6px 10px;font-size:12px;display:inline-flex;align-items:center;gap:5px;" onclick="rejectPayment('${safePayId}')">
                                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                                   <span>Reject</span>
                                 </button>
                               </div>
-                            ` : (p.status === 'rejected' ? `
+                            ` : (payStatus === 'rejected' ? `
                               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                                 <span style="font-size:12px;color:#dc2626;font-weight:700;">Rejected</span>
-                                <button type="button" class="btn btn-outline" style="padding:4px 9px;font-size:11.5px;font-weight:600;" onclick="viewPaymentDetail('${p.paymentId}')">
+                                <button type="button" class="btn btn-outline" style="padding:4px 9px;font-size:11.5px;font-weight:600;" onclick="viewPaymentDetail('${safePayId}')">
                                   <span>View Audit</span>
                                 </button>
                               </div>
                             ` : `
                               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                                 <span style="font-size:12px;color:#16a34a;font-weight:600;">Verified</span>
-                                <button type="button" class="btn btn-outline" style="padding:4px 9px;font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;gap:4px;" onclick="goToOrderFulfillment('${p.orderId || p.paymentId}')" title="Dispatch and attach courier tracking">
+                                <button type="button" class="btn btn-outline" style="padding:4px 9px;font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;gap:4px;" onclick="goToOrderFulfillment('${escapeHtml(p.orderId || p.paymentId)}')" title="Dispatch and attach courier tracking">
                                   <span>Fulfill Order &rarr;</span>
                                 </button>
                               </div>
@@ -2494,6 +2518,9 @@ var formatDateString = window.formatDateString || formatDateTime;
           showToast(`Payment verified for #${verifiedOrderNum}! Order is now CONFIRMED.`, 'success', 'PAYMENT RECEIVED');
           notifyOrderUpdated(verifiedOrderId);
           loadPayments();
+          if ((currentView || window.currentView) === 'dashboard' && typeof loadDashboard === 'function') {
+            loadDashboard();
+          }
           checkPendingPaymentsRealtime(false);
 
           // Surface Next Operational Step Modal immediately
@@ -2638,6 +2665,9 @@ var formatDateString = window.formatDateString || formatDateTime;
           showToast('Payment submission marked as rejected. Customer notified to resubmit.', 'info', 'PAYMENT REJECTED');
           notifyOrderUpdated((p && p.orderId) || paymentId);
           loadPayments();
+          if ((currentView || window.currentView) === 'dashboard' && typeof loadDashboard === 'function') {
+            loadDashboard();
+          }
           checkPendingPaymentsRealtime(false);
         } catch (err) {
           submitBtn.disabled = false;
@@ -2782,7 +2812,7 @@ var formatDateString = window.formatDateString || formatDateTime;
                       return `
                         <tr style="${isConfirmed ? 'background:#f0fdf4;' : ''}">
                           <td>
-                            <strong style="font-size:13.5px;color:#111111;display:block;">#${orderNum}</strong>
+                            <strong style="font-size:13.5px;color:#111111;display:block;">#${escapeHtml(orderNum)}</strong>
                             <span style="font-size:11px;color:#64748b;">${formatDateTime(o.createdAt)}</span>
                           </td>
                           <td>
@@ -2812,7 +2842,7 @@ var formatDateString = window.formatDateString || formatDateTime;
                             ` : ''}
                           </td>
                           <td>
-                            <select onchange="updateOrderStatus('${orderRefId}', this.value)" style="padding:6px 9px;border-radius:0px;border:1.5px solid ${isConfirmed ? '#16a34a' : '#cbd5e1'};background:#fff;font-weight:700;font-size:12px;color:#111111;">
+                            <select onchange="updateOrderStatus('${escapeHtml(orderRefId)}', this.value)" style="padding:6px 9px;border-radius:0px;border:1.5px solid ${isConfirmed ? '#16a34a' : '#cbd5e1'};background:#fff;font-weight:700;font-size:12px;color:#111111;">
                               <option value="pending_payment" ${o.status === 'pending_payment' ? 'selected' : ''}>Pending Payment</option>
                               <option value="payment_verification" ${o.status === 'payment_verification' ? 'selected' : ''}>Payment Verification</option>
                               <option value="confirmed" ${o.status === 'confirmed' ? 'selected' : ''}>Confirmed (Ready to Pack)</option>
@@ -2821,12 +2851,13 @@ var formatDateString = window.formatDateString || formatDateTime;
                               <option value="out_for_delivery" ${o.status === 'out_for_delivery' ? 'selected' : ''}>Out For Delivery</option>
                               <option value="delivered" ${o.status === 'delivered' ? 'selected' : ''}>Delivered</option>
                               <option value="returned" ${o.status === 'returned' ? 'selected' : ''}>Returned</option>
+                              <option value="refunded" ${o.status === 'refunded' ? 'selected' : ''}>Refunded</option>
                               <option value="cancelled" ${o.status === 'cancelled' ? 'selected' : ''}>Cancelled</option>
                               <option value="payment_rejected" ${o.status === 'payment_rejected' ? 'selected' : ''}>Payment Rejected</option>
                             </select>
                             ${o.refundStatus === 'pending_refund' ? `
                               <div style="margin-top:4px;">
-                                <button type="button" class="btn" style="background:#ef4444;color:#fff;font-size:10px;padding:3px 7px;border-radius:0px;font-weight:800;border:none;cursor:pointer;" onclick="openRefundModal('${orderRefId}')">
+                                <button type="button" class="btn" style="background:#ef4444;color:#fff;font-size:10px;padding:3px 7px;border-radius:0px;font-weight:800;border:none;cursor:pointer;" onclick="openRefundModal('${escapeHtml(orderRefId)}')">
                                   Process Refund
                                 </button>
                               </div>
@@ -2838,7 +2869,7 @@ var formatDateString = window.formatDateString || formatDateTime;
                           </td>
                           <td>
                             <span class="badge ${o.paymentStatus === 'verified' ? 'badge-verified' : (o.paymentStatus === 'rejected' ? 'badge-rejected' : 'badge-pending')}" style="font-size:11px;">
-                              ${(o.paymentStatus || 'awaiting_payment').replace(/_/g, ' ')}
+                              ${escapeHtml((o.paymentStatus || 'awaiting_payment').replace(/_/g, ' '))}
                             </span>
                           </td>
                           <td style="white-space:nowrap;">
@@ -3191,7 +3222,7 @@ var formatDateString = window.formatDateString || formatDateTime;
 
   window.adjustStock = async function (sku, qty) {
     try {
-      await window.lane4ApiRequest(`/admin/inventory/${sku}`, {
+      await window.lane4ApiRequest(`/admin/inventory/${encodeURIComponent(sku)}`, {
         method: 'PATCH',
         body: JSON.stringify({ adjustmentQuantity: qty, type: 'restock', reason: 'Direct admin restock' })
       });
@@ -3203,12 +3234,12 @@ var formatDateString = window.formatDateString || formatDateTime;
   };
 
   window.adjustStockPrompt = function (sku, curStock = 0) {
-    showModal(`Adjust Stock — ${sku}`, `
+    showModal(`Adjust Stock — ${escapeHtml(sku)}`, `
       <div style="display:flex;flex-direction:column;gap:16px;">
         <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:0px;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;">
           <div>
             <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;">Inventory Balance</div>
-            <div style="font-size:16px;font-weight:900;color:#111111;margin-top:2px;">SKU: <code>${sku}</code></div>
+            <div style="font-size:16px;font-weight:900;color:#111111;margin-top:2px;">SKU: <code>${escapeHtml(sku)}</code></div>
           </div>
           <div style="text-align:right;">
             <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase;">Current Stock</div>
@@ -3274,7 +3305,7 @@ var formatDateString = window.formatDateString || formatDateTime;
         submitBtn.textContent = 'Updating...';
 
         try {
-          await window.lane4ApiRequest(`/admin/inventory/${sku}`, {
+          await window.lane4ApiRequest(`/admin/inventory/${encodeURIComponent(sku)}`, {
             method: 'PATCH',
             body: JSON.stringify({ adjustmentQuantity: qty, type: 'manual_adjustment', reason })
           });
@@ -3300,7 +3331,7 @@ var formatDateString = window.formatDateString || formatDateTime;
     showTopLoader();
 
     try {
-      const res = await window.lane4ApiRequest('/admin/products');
+      const res = await window.lane4ApiRequest('/admin/products?limit=200');
       const prods = (res && res.data && res.data.products) || (Array.isArray(res && res.data) ? res.data : []);
 
       // Sort newest created products strictly to the top
@@ -3346,8 +3377,8 @@ var formatDateString = window.formatDateString || formatDateTime;
                       const resolvedImg = resolveAdminAsset(img);
                       const fallbackImg = resolveAdminAsset('6424266ea05809dff501d86e/lane4-6dbhNuWa5oI-640x640.jpg');
                       const totalStock = (p.variants && p.variants.length > 0)
-                        ? p.variants.reduce((acc, v) => acc + (v.stockQuantity || 0), 0)
-                        : (p.stockQuantity || 50);
+                        ? p.variants.reduce((acc, v) => acc + (Number.isFinite(Number(v.stockQuantity)) ? Number(v.stockQuantity) : 0), 0)
+                        : (Number.isFinite(Number(p.stockQuantity)) ? Number(p.stockQuantity) : 0);
 
                       const customVariants = (Array.isArray(p.variants) ? p.variants : []).filter(v =>
                         v && (p.variants.length > 1 || (v.size && v.size.toLowerCase() !== 'standard') || (v.color && v.color.toLowerCase() !== 'default'))
@@ -3670,7 +3701,7 @@ var formatDateString = window.formatDateString || formatDateTime;
     `;
   }
 
-  function bindAdminVariantsEditor({ prefix, stockInputEl, baseSkuGetter, salePriceGetter, initialVariants }) {
+  function bindAdminVariantsEditor({ prefix, stockInputEl, baseSkuGetter, salePriceGetter, initialSalePaise, initialVariants }) {
     const rowsHost = document.getElementById(`${prefix}-variant-rows`);
     const badgeEl = document.getElementById(`${prefix}-variant-count-badge`);
     const stockNoteEl = document.getElementById(`${prefix}-variant-stock-note`);
@@ -3682,16 +3713,24 @@ var formatDateString = window.formatDateString || formatDateTime;
     const hadCustomInitial = rawList.length > 1 || rawList.some(v =>
       v && ((v.size && v.size.toLowerCase() !== 'standard') || (v.color && v.color.toLowerCase() !== 'default'))
     );
+    const baseSaleNum = Number(initialSalePaise || 0);
 
     const rows = hadCustomInitial
-      ? rawList.map(v => ({
-          variantId: v.variantId || '',
-          size: v.size || '',
-          color: v.color || '',
-          stockQuantity: v.stockQuantity !== undefined ? parseInt(v.stockQuantity, 10) : 0,
-          sku: v.sku || '',
-          saleRupees: v.salePricePaise && v.salePricePaise > 0 ? Math.round(v.salePricePaise / 100) : ''
-        }))
+      ? rawList.map(v => {
+          const vSale = Number(v.salePricePaise || 0);
+          const hasCustomOverride = vSale > 0 && (!baseSaleNum || vSale !== baseSaleNum);
+          return {
+            variantId: v.variantId || '',
+            size: v.size || '',
+            color: v.color || '',
+            colorHex: v.colorHex,
+            lowStockThreshold: v.lowStockThreshold,
+            isActive: v.isActive,
+            stockQuantity: v.stockQuantity !== undefined ? parseInt(v.stockQuantity, 10) : 0,
+            sku: v.sku || '',
+            saleRupees: hasCustomOverride ? Math.round(vSale / 100) : ''
+          };
+        })
       : [];
 
     let dirty = false;
@@ -3805,7 +3844,8 @@ var formatDateString = window.formatDateString || formatDateTime;
     if (addBtn) {
       addBtn.onclick = () => {
         dirty = true;
-        const seedQty = rows.length === 0 && stockInputEl ? Math.max(0, parseInt(stockInputEl.value, 10) || 1) : 5;
+        const parsedInput = stockInputEl ? parseInt(stockInputEl.value, 10) : NaN;
+        const seedQty = rows.length === 0 && Number.isFinite(parsedInput) ? Math.max(0, parsedInput) : 5;
         rows.push({ size: '', color: '', stockQuantity: seedQty, sku: '', saleRupees: '' });
         render();
       };
@@ -3822,7 +3862,7 @@ var formatDateString = window.formatDateString || formatDateTime;
         if (!rows.length) {
           return hadCustomInitial && dirty ? [] : undefined;
         }
-        const baseSku = baseSkuGetter ? (baseSkuGetter() || 'L4-PROD').trim() : 'L4-PROD';
+        const baseSku = baseSkuGetter ? String(baseSkuGetter() || '').trim() : '';
         return rows.map((r, i) => {
           const size = String(r.size || '').trim();
           const color = String(r.color || '').trim();
@@ -3831,11 +3871,16 @@ var formatDateString = window.formatDateString || formatDateTime;
           }
           const customSale = parseFloat(r.saleRupees);
           const suffix = [size, color].filter(Boolean).join('-').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+          const manualSku = String(r.sku || '').trim();
+          const computedSku = manualSku || (baseSku ? (suffix ? `${baseSku}-${suffix}` : `${baseSku}-${i + 1}`) : '');
           return {
             ...(r.variantId ? { variantId: r.variantId } : {}),
             size,
             color,
-            sku: String(r.sku || '').trim() || (suffix ? `${baseSku}-${suffix}` : `${baseSku}-${i + 1}`),
+            ...(r.colorHex !== undefined ? { colorHex: r.colorHex } : {}),
+            ...(r.lowStockThreshold !== undefined ? { lowStockThreshold: r.lowStockThreshold } : {}),
+            ...(r.isActive !== undefined ? { isActive: r.isActive } : {}),
+            ...(computedSku ? { sku: computedSku } : {}),
             stockQuantity: Math.max(0, parseInt(r.stockQuantity, 10) || 0),
             ...(Number.isFinite(customSale) && customSale > 0 ? { salePricePaise: Math.round(customSale * 100) } : {})
           };
@@ -3851,21 +3896,35 @@ var formatDateString = window.formatDateString || formatDateTime;
       return;
     }
 
+    const prodCatRaw = String(p.category || p.categorySlug || '').trim().toLowerCase();
+    const categoryAliases = { 'swimming-goggles': 'goggles', 'goggles': 'swimming-goggles', 'racing-cap': 'racing-caps', 'racing-caps': 'racing-cap' };
+    const isSelectedCategory = (slug) => {
+      const s = String(slug || '').trim().toLowerCase();
+      return !!s && (s === prodCatRaw || categoryAliases[s] === prodCatRaw);
+    };
     let adminCategoriesList = [];
-    let catOptions = '<option value="training-gear">Training Gear</option><option value="goggles">Goggles</option><option value="racing-caps">Racing Caps</option><option value="swimwear">Swimwear</option><option value="accessories">Accessories</option>';
+    let catOptions = [
+      { slug: 'training-gear', name: 'Training Gear' },
+      { slug: 'goggles', name: 'Goggles' },
+      { slug: 'racing-caps', name: 'Racing Caps' },
+      { slug: 'swimwear', name: 'Swimwear' },
+      { slug: 'accessories', name: 'Accessories' }
+    ].map(c => `<option value="${c.slug}" ${isSelectedCategory(c.slug) ? 'selected' : ''}>${c.name}</option>`).join('');
     try {
       const res = await window.lane4ApiRequest('/admin/categories');
       if (res && res.data && res.data.length > 0) {
         adminCategoriesList = res.data;
-        catOptions = res.data.map(c => `<option value="${c.slug}" ${(c.slug === p.category || c.slug === p.categorySlug) ? 'selected' : ''}>${c.name}</option>`).join('');
+        const matched = res.data.some(c => isSelectedCategory(c.slug));
+        catOptions = (matched || !prodCatRaw ? '' : `<option value="${escapeHtml(p.category || p.categorySlug)}" selected>${escapeHtml(p.category || p.categorySlug)}</option>`) +
+          res.data.map(c => `<option value="${escapeHtml(c.slug)}" ${isSelectedCategory(c.slug) ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
       }
     } catch (e) {}
 
     const regularRupees = (p.regularPricePaise || p.pricePaise || 0) / 100;
     const saleRupees = p.salePricePaise ? (p.salePricePaise / 100) : '';
     const stockQty = (p.variants && p.variants.length > 0)
-      ? p.variants.reduce((acc, v) => acc + (v.stockQuantity || 0), 0)
-      : (p.stockQuantity || 50);
+      ? p.variants.reduce((acc, v) => acc + (Number.isFinite(Number(v.stockQuantity)) ? Number(v.stockQuantity) : 0), 0)
+      : (Number.isFinite(Number(p.stockQuantity)) ? Number(p.stockQuantity) : 0);
 
     // Initialize in-memory array of product images with their order
     let productImages = [];
@@ -4043,6 +4102,7 @@ var formatDateString = window.formatDateString || formatDateTime;
       stockInputEl: document.getElementById('edit-prod-stock'),
       baseSkuGetter: () => p.sku || p.id,
       salePriceGetter: () => document.getElementById('edit-prod-sale')?.value?.trim() || '',
+      initialSalePaise: p.salePricePaise || 0,
       initialVariants: p.variants
     });
 
@@ -4066,6 +4126,7 @@ var formatDateString = window.formatDateString || formatDateTime;
         const files = Array.from(fileAddInput.files);
         if (uploadStatus) uploadStatus.textContent = `Uploading ${files.length} photo(s)...`;
 
+        let uploadedCount = 0;
         for (let i = 0; i < files.length; i++) {
           const file = files[i];
           try {
@@ -4084,6 +4145,7 @@ var formatDateString = window.formatDateString || formatDateTime;
                 order: productImages.length,
                 isPrimary: productImages.length === 0
               });
+              uploadedCount++;
             }
           } catch (err) {
             showToast(`Failed to upload ${file.name}: ${err.message}`, 'error');
@@ -4093,7 +4155,9 @@ var formatDateString = window.formatDateString || formatDateTime;
         renderGalleryList();
         if (uploadStatus) uploadStatus.textContent = `Upload complete. Total: ${productImages.length} images.`;
         fileAddInput.value = '';
-        showToast(`Added ${files.length} photo(s) to gallery`, 'success');
+        if (uploadedCount > 0) {
+          showToast(`Added ${uploadedCount} photo(s) to gallery`, 'success');
+        }
       };
     }
 
@@ -4447,8 +4511,9 @@ var formatDateString = window.formatDateString || formatDateTime;
     const newVariantsCtrl = bindAdminVariantsEditor({
       prefix: 'new-prod',
       stockInputEl: document.getElementById('new-prod-stock'),
-      baseSkuGetter: () => document.getElementById('new-prod-sku')?.value?.trim() || 'L4-PROD',
+      baseSkuGetter: () => (document.getElementById('new-prod-sku')?.value || '').trim(),
       salePriceGetter: () => document.getElementById('new-prod-sale-price')?.value?.trim() || '',
+      initialSalePaise: 0,
       initialVariants: []
     });
 
@@ -4472,6 +4537,7 @@ var formatDateString = window.formatDateString || formatDateTime;
         const files = Array.from(fileInput.files);
         if (uploadStatus) uploadStatus.textContent = `Uploading ${files.length} photo(s)...`;
 
+        let uploadedCount = 0;
         for (let i = 0; i < files.length; i++) {
           const file = files[i];
           try {
@@ -4490,6 +4556,7 @@ var formatDateString = window.formatDateString || formatDateTime;
                 order: newProductImages.length,
                 isPrimary: newProductImages.length === 0
               });
+              uploadedCount++;
             }
           } catch (err) {
             showToast(`Failed to upload ${file.name}: ${err.message}`, 'error');
@@ -4499,7 +4566,9 @@ var formatDateString = window.formatDateString || formatDateTime;
         renderNewGalleryList();
         if (uploadStatus) uploadStatus.textContent = `Upload complete. Total: ${newProductImages.length} images.`;
         fileInput.value = '';
-        showToast(`Added ${files.length} photo(s) to gallery`, 'success');
+        if (uploadedCount > 0) {
+          showToast(`Added ${uploadedCount} photo(s) to gallery`, 'success');
+        }
       };
     }
 
@@ -4759,7 +4828,7 @@ var formatDateString = window.formatDateString || formatDateTime;
   async function deleteProduct(id, name) {
     const confirmed = await showThemedConfirm({
       title: 'Archive Product',
-      message: `Are you sure you want to archive product <strong>"${name}"</strong>? It will be removed from the public storefront catalog immediately.`,
+      message: `Are you sure you want to archive product <strong>"${escapeHtml(name)}"</strong>? It will be removed from the public storefront catalog immediately.`,
       confirmText: 'Archive Product',
       isDanger: true
     });
@@ -4975,7 +5044,7 @@ var formatDateString = window.formatDateString || formatDateTime;
   async function deleteCategory(id, name) {
     const confirmed = await showThemedConfirm({
       title: 'Delete Category',
-      message: `Are you sure you want to delete category <strong>"${name}"</strong>? Products in this category may need reassigning.`,
+      message: `Are you sure you want to delete category <strong>"${escapeHtml(name)}"</strong>? Products in this category may need reassigning.`,
       confirmText: 'Delete Category',
       isDanger: true
     });
@@ -5042,14 +5111,14 @@ var formatDateString = window.formatDateString || formatDateTime;
 
                       return `
                         <tr>
-                          <td><code style="background:#f1f5f9;padding:4px 8px;border-radius:0px;font-weight:900;letter-spacing:1px;color:#111111;">${cp.code}</code></td>
-                          <td style="font-weight:700;color:#16a34a;">${discountStr}</td>
-                          <td>${cp.minOrderFormatted || '₹ 0.00'}</td>
-                          <td>${cp.usedCount || 0} / ${cp.totalUsageLimit || '∞'} redemptions</td>
+                          <td><code style="background:#f1f5f9;padding:4px 8px;border-radius:0px;font-weight:900;letter-spacing:1px;color:#111111;">${escapeHtml(cp.code)}</code></td>
+                          <td style="font-weight:700;color:#16a34a;">${escapeHtml(discountStr)}</td>
+                          <td>${escapeHtml(cp.minOrderFormatted || '₹ 0.00')}</td>
+                          <td>${escapeHtml(cp.usedCount || 0)} / ${escapeHtml(cp.totalUsageLimit || '∞')} redemptions</td>
                           <td style="font-size:12px;color:#64748b;">${expiryStr}</td>
                           <td><span class="badge ${isEffectiveActive ? 'badge-active' : 'badge-rejected'}">${isEffectiveActive ? 'Active' : (isExhausted ? 'Inactive (Exhausted)' : 'Inactive')}</span></td>
                           <td>
-                            <button class="btn btn-danger btn-del-coupon" data-code="${cp.code}" style="padding:5px 9px;font-size:11px;display:inline-flex;align-items:center;gap:4px;">
+                            <button class="btn btn-danger btn-del-coupon" data-code="${escapeHtml(cp.code)}" style="padding:5px 9px;font-size:11px;display:inline-flex;align-items:center;gap:4px;">
                               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
                               <span>Delete</span>
                             </button>
@@ -5204,7 +5273,7 @@ var formatDateString = window.formatDateString || formatDateTime;
   async function deleteCoupon(code) {
     const confirmed = await showThemedConfirm({
       title: 'Delete Coupon',
-      message: `Are you sure you want to delete promotional coupon code <strong>"${code}"</strong>? Customers will no longer be able to use this discount.`,
+      message: `Are you sure you want to delete promotional coupon code <strong>"${escapeHtml(code)}"</strong>? Customers will no longer be able to use this discount.`,
       confirmText: 'Delete Coupon',
       isDanger: true
     });
@@ -5792,7 +5861,7 @@ var formatDateString = window.formatDateString || formatDateTime;
         <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
           <img data-cms-preview src="${escapeHtml(resolveAdminAsset(imgUrl))}" alt="Slide" style="width:96px;height:54px;object-fit:cover;border:1px solid #cbd5e1;background:#f8fafc;" />
           <div style="flex:1;min-width:200px;">
-            <input type="file" data-cms-file accept="image/png,image/jpeg,image/webp,image/svg+xml" style="font-size:11px;width:100%;margin-bottom:4px;" />
+            <input type="file" data-cms-file accept="image/png,image/jpeg,image/webp" style="font-size:11px;width:100%;margin-bottom:4px;" />
             <input type="text" data-hero-field="imageUrl" data-cms-url value="${escapeHtml(imgUrl)}" class="form-input" placeholder="Banner Image Path / URL" style="font-size:11.5px;" />
           </div>
         </div>
@@ -5827,7 +5896,7 @@ var formatDateString = window.formatDateString || formatDateTime;
         <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
           <img data-cms-preview src="${escapeHtml(resolveAdminAsset(imgUrl))}" alt="Category Card" style="width:54px;height:66px;object-fit:cover;border:1px solid #cbd5e1;background:#f8fafc;" />
           <div style="flex:1;min-width:190px;">
-            <input type="file" data-cms-file accept="image/png,image/jpeg,image/webp,image/svg+xml" style="font-size:11px;width:100%;margin-bottom:4px;" />
+            <input type="file" data-cms-file accept="image/png,image/jpeg,image/webp" style="font-size:11px;width:100%;margin-bottom:4px;" />
             <input type="text" data-card-field="imageUrl" data-cms-url value="${escapeHtml(imgUrl)}" class="form-input" placeholder="Card Image Path / URL" style="font-size:11.5px;" />
           </div>
         </div>
@@ -5857,7 +5926,7 @@ var formatDateString = window.formatDateString || formatDateTime;
         <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
           <img data-cms-preview src="${escapeHtml(resolveAdminAsset(logoUrl))}" alt="Brand Logo" style="width:72px;height:44px;object-fit:contain;padding:4px;border:1px solid #cbd5e1;background:#ffffff;" />
           <div style="flex:1;min-width:190px;">
-            <input type="file" data-cms-file accept="image/png,image/jpeg,image/webp,image/svg+xml" style="font-size:11px;width:100%;margin-bottom:4px;" />
+            <input type="file" data-cms-file accept="image/png,image/jpeg,image/webp" style="font-size:11px;width:100%;margin-bottom:4px;" />
             <input type="text" data-brand-field="logo" data-cms-url value="${escapeHtml(logoUrl)}" class="form-input" placeholder="Logo Image Path / URL" style="font-size:11.5px;" />
           </div>
         </div>
@@ -5976,8 +6045,9 @@ var formatDateString = window.formatDateString || formatDateTime;
       const st = (storeRes && storeRes.data) || {};
       const liveCats = (catRes && Array.isArray(catRes.data) && catRes.data) || [];
 
-      const freeThresh = Math.round((s.freeShippingThresholdPaise || 99900) / 100);
-      const stdRate = Math.round((s.standardRatePaise || 9900) / 100);
+      const freeThresh = Math.round(((s.freeShippingThresholdPaise !== undefined ? s.freeShippingThresholdPaise : 199900)) / 100);
+      const stdRate = Math.round(((s.baseShippingChargePaise !== undefined ? s.baseShippingChargePaise : (s.standardRatePaise !== undefined ? s.standardRatePaise : 9900))) / 100);
+      const transitLabel = escapeHtml(s.estimatedDeliveryDays || s.estimatedTransitDays || '3-5 business days');
       const sc = st.showcase || {};
       const sp = sc.spotlight || {};
       const sr = sc.story || {};
@@ -6032,12 +6102,12 @@ var formatDateString = window.formatDateString || formatDateTime;
                   <tbody>
                     <tr style="border-bottom:1px solid #f1f5f9;">
                       <td style="padding:10px 14px;font-weight:700;color:#334155;border-right:1px solid #f1f5f9;">Store UPI ID</td>
-                      <td style="padding:10px 14px;border-right:1px solid #f1f5f9;"><code id="tbl-upi-id" style="background:#f1f5f9;color:#111111;padding:3px 7px;border-radius:0px;font-weight:800;">${p.upiId || 'lane4swim@upi'}</code></td>
+                      <td style="padding:10px 14px;border-right:1px solid #f1f5f9;"><code id="tbl-upi-id" style="background:#f1f5f9;color:#111111;padding:3px 7px;border-radius:0px;font-weight:800;">${escapeHtml(p.upiId || 'lane4swim@upi')}</code></td>
                       <td style="padding:10px 14px;"><span class="badge badge-verified" style="font-size:10px;">Active &amp; Ready</span></td>
                     </tr>
                     <tr style="border-bottom:1px solid #f1f5f9;">
                       <td style="padding:10px 14px;font-weight:700;color:#334155;border-right:1px solid #f1f5f9;">Merchant Name</td>
-                      <td style="padding:10px 14px;font-weight:600;color:#111111;border-right:1px solid #f1f5f9;" id="tbl-merchant-name">${p.merchantName || 'The LANE4 Performance Store'}</td>
+                      <td style="padding:10px 14px;font-weight:600;color:#111111;border-right:1px solid #f1f5f9;" id="tbl-merchant-name">${escapeHtml(p.merchantName || 'The LANE4 Performance Store')}</td>
                       <td style="padding:10px 14px;"><span class="badge badge-verified" style="font-size:10px;">Verified Display</span></td>
                     </tr>
                     <tr style="border-bottom:1px solid #f1f5f9;">
@@ -6049,7 +6119,7 @@ var formatDateString = window.formatDateString || formatDateTime;
                       <td style="padding:10px 14px;font-weight:700;color:#334155;border-right:1px solid #f1f5f9;">Store UPI QR</td>
                       <td style="padding:10px 14px;border-right:1px solid #f1f5f9;">
                         <div style="display:flex;align-items:center;gap:8px;">
-                          <img id="tbl-qr-thumb" src="${p.qrCodeUrl || '6424266ea05809dff501d86e/lane4-share.png'}" alt="QR" style="width:32px;height:32px;object-fit:contain;border:1px solid #cbd5e1;border-radius:0px;padding:2px;background:#ffffff;cursor:pointer;" onclick="window.previewQrModal(this.src)" title="Click to view full size" />
+                          <img id="tbl-qr-thumb" src="${escapeHtml(p.qrCodeUrl || '6424266ea05809dff501d86e/lane4-share.png')}" alt="QR" style="width:32px;height:32px;object-fit:contain;border:1px solid #cbd5e1;border-radius:0px;padding:2px;background:#ffffff;cursor:pointer;" onclick="window.previewQrModal(this.src)" title="Click to view full size" />
                           <button type="button" class="btn btn-outline" style="padding:3px 8px;font-size:11px;" onclick="window.previewQrModal(document.getElementById('tbl-qr-thumb').src)">View Full QR</button>
                         </div>
                       </td>
@@ -6074,7 +6144,7 @@ var formatDateString = window.formatDateString || formatDateTime;
                   <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
                     <!-- QR Preview Box -->
                     <div id="btn-admin-preview-qr" style="position:relative;width:110px;height:110px;border:1.5px solid #cbd5e1;border-radius:0px;background:#ffffff;padding:6px;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 2px 6px rgba(15,23,42,0.06);transition:all 0.15s ease;" title="Click to view full size">
-                      <img id="admin-qr-preview-img" src="${p.qrCodeUrl || '6424266ea05809dff501d86e/lane4-share.png'}" alt="UPI QR Preview" style="width:100%;height:100%;object-fit:contain;border-radius:0px;" />
+                      <img id="admin-qr-preview-img" src="${escapeHtml(p.qrCodeUrl || '6424266ea05809dff501d86e/lane4-share.png')}" alt="UPI QR Preview" style="width:100%;height:100%;object-fit:contain;border-radius:0px;" />
                       <div style="position:absolute;bottom:4px;right:4px;background:rgba(15,23,42,0.85);color:#fff;border-radius:0px;padding:2px 5px;font-size:9px;font-weight:700;display:flex;align-items:center;gap:3px;">
                         <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
                         <span>ZOOM</span>
@@ -6112,13 +6182,13 @@ var formatDateString = window.formatDateString || formatDateTime;
 
                 <div style="margin-bottom:16px;">
                   <label style="display:block;font-size:11.5px;font-weight:800;color:#334155;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">Store UPI ID (VPA)</label>
-                  <input type="text" id="set-upi-id" value="${p.upiId || 'lane4swim@upi'}" style="width:100%;padding:11px 14px;border:1.5px solid #cbd5e1;border-radius:0px;background:#f8fafc;font-family:inherit;font-size:14px;color:#111111;box-sizing:border-box;" required />
+                  <input type="text" id="set-upi-id" value="${escapeHtml(p.upiId || 'lane4swim@upi')}" style="width:100%;padding:11px 14px;border:1.5px solid #cbd5e1;border-radius:0px;background:#f8fafc;font-family:inherit;font-size:14px;color:#111111;box-sizing:border-box;" required />
                   <span style="font-size:11px;color:#64748b;display:block;margin-top:4px;">Swimmers scan or transfer directly to this address.</span>
                 </div>
 
                 <div style="margin-bottom:16px;">
                   <label style="display:block;font-size:11.5px;font-weight:800;color:#334155;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">Merchant Account Name</label>
-                  <input type="text" id="set-merchant-name" value="${p.merchantName || 'The LANE4 Performance Store'}" style="width:100%;padding:11px 14px;border:1.5px solid #cbd5e1;border-radius:0px;background:#f8fafc;font-family:inherit;font-size:14px;color:#111111;box-sizing:border-box;" required />
+                  <input type="text" id="set-merchant-name" value="${escapeHtml(p.merchantName || 'The LANE4 Performance Store')}" style="width:100%;padding:11px 14px;border:1.5px solid #cbd5e1;border-radius:0px;background:#f8fafc;font-family:inherit;font-size:14px;color:#111111;box-sizing:border-box;" required />
                   <span style="font-size:11px;color:#64748b;display:block;margin-top:4px;">Official beneficiary name shown inside Google Pay, PhonePe, and Paytm.</span>
                 </div>
 
@@ -6171,12 +6241,12 @@ var formatDateString = window.formatDateString || formatDateTime;
                     <tr style="border-bottom:1px solid #f1f5f9;">
                       <td style="padding:10px 14px;font-weight:700;color:#334155;border-right:1px solid #f1f5f9;">Under ₹<span id="tbl-thresh-under">${freeThresh}</span></td>
                       <td style="padding:10px 14px;font-weight:800;color:#dc2626;border-right:1px solid #f1f5f9;" id="tbl-shipping-rate">₹${stdRate}.00</td>
-                      <td style="padding:10px 14px;color:#475569;" id="tbl-transit-1">${s.estimatedTransitDays || '3–6 business days'}</td>
+                      <td style="padding:10px 14px;color:#475569;" id="tbl-transit-1">${transitLabel}</td>
                     </tr>
                     <tr>
                       <td style="padding:10px 14px;font-weight:700;color:#334155;border-right:1px solid #f1f5f9;">₹<span id="tbl-thresh-over">${freeThresh}</span> and Above</td>
                       <td style="padding:10px 14px;border-right:1px solid #f1f5f9;"><span class="badge badge-verified" style="font-size:10px;font-weight:800;">FREE SHIPPING</span></td>
-                      <td style="padding:10px 14px;color:#475569;" id="tbl-transit-2">${s.estimatedTransitDays || '3–6 business days'} (Priority)</td>
+                      <td style="padding:10px 14px;color:#475569;" id="tbl-transit-2">${transitLabel} (Priority)</td>
                     </tr>
                   </tbody>
                 </table>
@@ -6198,7 +6268,7 @@ var formatDateString = window.formatDateString || formatDateTime;
 
                 <div style="margin-bottom:20px;">
                   <label style="display:block;font-size:11.5px;font-weight:800;color:#334155;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">Estimated Transit Window</label>
-                  <input type="text" id="set-transit-days" value="${s.estimatedTransitDays || '3–6 business days'}" style="width:100%;padding:11px 14px;border:1.5px solid #cbd5e1;border-radius:0px;background:#f8fafc;font-family:inherit;font-size:14px;color:#111111;box-sizing:border-box;" required />
+                  <input type="text" id="set-transit-days" value="${transitLabel}" style="width:100%;padding:11px 14px;border:1.5px solid #cbd5e1;border-radius:0px;background:#f8fafc;font-family:inherit;font-size:14px;color:#111111;box-sizing:border-box;" required />
                   <span style="font-size:11px;color:#64748b;display:block;margin-top:4px;">Estimated delivery duration displayed to customers during checkout.</span>
                 </div>
 
@@ -6295,7 +6365,7 @@ var formatDateString = window.formatDateString || formatDateTime;
                     <img id="preview-sc-spot-img" src="${escapeHtml(resolveAdminAsset(sp.imageUrl || '6424266ea05809dff501d86e/lane4-goggles-banner.svg'))}" alt="Spotlight preview" style="width:84px;height:72px;object-fit:cover;border:1px solid #cbd5e1;background:#ffffff;" />
                     <div style="flex:1;min-width:0;">
                       <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Upload New Image</label>
-                      <input type="file" id="upload-sc-spot-img" accept="image/png,image/jpeg,image/webp,image/svg+xml" style="font-size:11px;width:100%;" />
+                      <input type="file" id="upload-sc-spot-img" accept="image/png,image/jpeg,image/webp" style="font-size:11px;width:100%;" />
                       <div style="font-size:10.5px;color:#64748b;margin-top:3px;">Auto-frames right-side hero panel cleanly (recommended ~1200×1100px or 4:5).</div>
                     </div>
                   </div>
@@ -6601,9 +6671,9 @@ var formatDateString = window.formatDateString || formatDateTime;
           await window.lane4ApiRequest('/admin/store/shipping-settings', {
             method: 'PATCH',
             body: JSON.stringify({
-              freeShippingThresholdPaise: freeVal * 100,
-              standardRatePaise: rateVal * 100,
-              estimatedTransitDays: transitVal
+              freeShippingThreshold: freeVal,
+              baseShippingCharge: rateVal,
+              estimatedDeliveryDays: transitVal
             })
           });
 

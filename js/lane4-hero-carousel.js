@@ -158,7 +158,7 @@
 
     // Live-sync slide pricing & savings directly from Firestore via /api/products (non-blocking)
     if (typeof window.lane4ApiRequest === 'function') {
-      window.lane4ApiRequest('/products?limit=20').then(res => {
+      window.lane4ApiRequest('/products?limit=200').then(res => {
         const products = (res && res.data && res.data.products) || (Array.isArray(res && res.data) ? res.data : []);
         if (!Array.isArray(products) || !products.length) return;
 

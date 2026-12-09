@@ -7,10 +7,31 @@ class InventoryService {
     const db = getDb();
     if (!db) return [];
 
-    let query = db.collection('inventory');
+    const [snap, deletedProdSnap] = await Promise.all([
+      db.collection('inventory').get(),
+      db.collection('products').where('isDeleted', '==', true).get()
+    ]);
 
-    const snap = await query.get();
-    let items = snap.docs.map(d => d.data());
+    const deletedProductIds = new Set();
+    const deletedSkus = new Set();
+    for (const pDoc of deletedProdSnap.docs) {
+      deletedProductIds.add(pDoc.id);
+      const pData = pDoc.data() || {};
+      if (pData.id) deletedProductIds.add(pData.id);
+      if (pData.sku) deletedSkus.add(pData.sku);
+      if (Array.isArray(pData.variants)) {
+        pData.variants.forEach(v => {
+          if (v && v.sku) deletedSkus.add(v.sku);
+        });
+      }
+    }
+
+    let items = snap.docs.map(d => d.data()).filter(it => {
+      if (!it) return false;
+      if (it.productId && deletedProductIds.has(it.productId)) return false;
+      if (it.sku && deletedSkus.has(it.sku)) return false;
+      return true;
+    });
 
     if (filters.lowStockOnly === true || filters.lowStockOnly === 'true') {
       items = items.filter(it => it.availableQuantity <= (it.lowStockThreshold || 5));
@@ -42,33 +63,39 @@ class InventoryService {
     }
 
     const invRef = db.collection('inventory').doc(sku);
-    const invDoc = await invRef.get();
-    if (!invDoc.exists) {
-      const err = new Error(`Inventory item with SKU "${sku}" not found.`);
-      err.statusCode = 404;
-      throw err;
-    }
-
-    const currentData = invDoc.data();
-    const currentAvailable = typeof currentData.availableQuantity === 'number' ? currentData.availableQuantity : 0;
-    const reserved = typeof currentData.reservedQuantity === 'number' ? currentData.reservedQuantity : 0;
-
-    // Guard: cannot reduce available stock below 0 or physical stock below active reservations
-    if (currentAvailable + qty < 0) {
-      const err = new Error(`Insufficient stock for SKU "${sku}": cannot decrease stock below active reservations (${reserved} units reserved for pending orders; current available: ${currentAvailable}, requested adjustment: ${qty}).`);
-      err.statusCode = 400;
-      err.code = 'INSUFFICIENT_STOCK';
-      throw err;
-    }
-
-    const newAvailable = currentAvailable + qty;
     const now = new Date();
+    let currentData;
+    let currentAvailable;
+    let reserved;
+    let newAvailable;
 
-    // 1. Update authoritative inventory document (available stock, keeping reservations untouched)
-    await invRef.update({
-      availableQuantity: newAvailable,
-      isOutOfStock: newAvailable <= 0,
-      updatedAt: now
+    // 1. Atomic transaction on authoritative inventory document (available stock, keeping reservations untouched)
+    await db.runTransaction(async (transaction) => {
+      const invDoc = await transaction.get(invRef);
+      if (!invDoc.exists) {
+        const err = new Error(`Inventory item with SKU "${sku}" not found.`);
+        err.statusCode = 404;
+        throw err;
+      }
+
+      currentData = invDoc.data();
+      currentAvailable = typeof currentData.availableQuantity === 'number' ? currentData.availableQuantity : 0;
+      reserved = typeof currentData.reservedQuantity === 'number' ? currentData.reservedQuantity : 0;
+
+      // Guard: cannot reduce available stock below 0 or physical stock below active reservations
+      if (currentAvailable + qty < 0) {
+        const err = new Error(`Insufficient stock for SKU "${sku}": cannot decrease stock below active reservations (${reserved} units reserved for pending orders; current available: ${currentAvailable}, requested adjustment: ${qty}).`);
+        err.statusCode = 400;
+        err.code = 'INSUFFICIENT_STOCK';
+        throw err;
+      }
+
+      newAvailable = currentAvailable + qty;
+      transaction.update(invRef, {
+        availableQuantity: newAvailable,
+        isOutOfStock: newAvailable <= 0,
+        updatedAt: now
+      });
     });
 
     // 2. Synchronize physical stock to products collection (currentPhysicalStock + adjustmentQuantity)

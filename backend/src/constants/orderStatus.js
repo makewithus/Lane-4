@@ -4,6 +4,7 @@
 const ORDER_STATUS = {
   PENDING_PAYMENT: 'pending_payment',
   PAYMENT_VERIFICATION: 'payment_verification',
+  PAYMENT_REJECTED: 'payment_rejected',
   CONFIRMED: 'confirmed',
   PROCESSING: 'processing',
   SHIPPED: 'shipped',

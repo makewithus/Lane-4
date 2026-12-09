@@ -25,8 +25,11 @@ async function authenticate(req, res, next) {
       const db = getDb();
       if (db && adminPayload.uid) {
         const adminDoc = await db.collection('adminUsers').doc(adminPayload.uid).get();
-        if (adminDoc.exists && adminDoc.data().isActive === false) {
-          return sendError(res, 'ACCOUNT_DEACTIVATED', 'This administrator account has been deactivated.', null, 403);
+        if (adminDoc.exists) {
+          const ad = adminDoc.data() || {};
+          if (ad.isActive === false || ad.isDeleted === true || ad.status === 'suspended' || ad.status === 'deactivated') {
+            return sendError(res, 'ACCOUNT_DEACTIVATED', 'This administrator account has been deactivated.', null, 403);
+          }
         }
       }
     } catch (adminErr) {
@@ -63,7 +66,7 @@ async function authenticate(req, res, next) {
         const userDoc = await db.collection('users').doc(customerPayload.uid).get();
         if (userDoc.exists) {
           const userData = userDoc.data();
-          if (userData.status === 'suspended' || userData.status === 'deactivated') {
+          if (userData.isDeleted === true || userData.isActive === false || userData.status === 'suspended' || userData.status === 'deactivated') {
             return sendError(res, 'ACCOUNT_DEACTIVATED', 'Your account has been deactivated. Please contact support.', null, 403);
           }
           if (userData.emailVerified === true) {
@@ -169,7 +172,7 @@ async function optionalAuthenticate(req, res, next) {
         const userDoc = await db.collection('users').doc(customerPayload.uid).get();
         if (userDoc.exists) {
           const userData = userDoc.data();
-          if (userData.status === 'suspended' || userData.status === 'deactivated') {
+          if (userData.isDeleted === true || userData.isActive === false || userData.status === 'suspended' || userData.status === 'deactivated') {
             req.user = null;
             return next();
           }

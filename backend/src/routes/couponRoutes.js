@@ -9,7 +9,7 @@ router.post(
   '/validate',
   optionalAuthenticate,
   [
-    body('code').notEmpty().withMessage('Coupon code is required'),
+    body('code').isString().withMessage('Coupon code must be a string').trim().notEmpty().withMessage('Coupon code is required'),
     body('subtotalPaise').isInt({ min: 0 }).withMessage('Valid subtotal is required')
   ],
   validateRequest,

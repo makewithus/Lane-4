@@ -6,7 +6,7 @@
 
 function rupeesToPaise(rupees) {
   if (typeof rupees === 'string') {
-    rupees = parseFloat(rupees.replace(/[^\d.]/g, ''));
+    rupees = parseFloat(rupees.replace(/[^\d.-]/g, ''));
   }
   if (isNaN(rupees) || rupees < 0) {
     return 0;

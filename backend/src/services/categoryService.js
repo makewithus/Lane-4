@@ -115,15 +115,16 @@ class CategoryService {
     }
   }
 
-  async listCategories() {
+  async listCategories(options = {}) {
     const db = getDb();
     if (!db) return [];
 
-    const snap = await db.collection('categories')
-      .where('isPublished', '==', true)
-      .where('isDeleted', '==', false)
-      .get();
+    let query = db.collection('categories').where('isDeleted', '==', false);
+    if (options.onlyPublished !== false) {
+      query = query.where('isPublished', '==', true);
+    }
 
+    const snap = await query.get();
     const categories = snap.docs.map(doc => doc.data());
     categories.sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
     return categories;
@@ -173,8 +174,17 @@ class CategoryService {
     return exactDocs[0] || null;
   }
 
-  async createCategory(data) {
+  async createCategory(data = {}) {
     const db = getDb();
+    const cleanName = typeof data.name === 'string' ? data.name.trim() : '';
+    if (!cleanName) {
+      const err = new Error('Category name is required.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const cleanSlug = (typeof data.slug === 'string' && data.slug.trim())
+      ? data.slug.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
+      : cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
     const docRef = db.collection('categories').doc();
     const subcategories = Array.isArray(data.subcategories)
       ? data.subcategories.map(s => typeof s === 'string'
@@ -185,8 +195,8 @@ class CategoryService {
 
     const newCategory = {
       id: docRef.id,
-      name: data.name,
-      slug: data.slug || data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''),
+      name: cleanName,
+      slug: cleanSlug,
       description: data.description || '',
       displayOrder: parseInt(data.displayOrder, 10) || 0,
       image: data.image || null,

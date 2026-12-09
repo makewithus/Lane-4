@@ -120,7 +120,8 @@ class CouponService {
 
     const coupon = doc.data();
 
-    const isExhausted = Boolean(coupon.totalUsageLimit && (coupon.usedCount || 0) >= coupon.totalUsageLimit);
+    const hasTotalLimit = coupon.totalUsageLimit !== undefined && coupon.totalUsageLimit !== null;
+    const isExhausted = Boolean(hasTotalLimit && (coupon.usedCount || 0) >= coupon.totalUsageLimit);
     if (!coupon.isActive || isExhausted) {
       if (isExhausted && coupon.isActive) {
         try {
@@ -175,7 +176,7 @@ class CouponService {
       throw new Error(`Coupon is valid only for orders up to ${maxAllowed}.`);
     }
 
-    if (coupon.totalUsageLimit && coupon.usedCount >= coupon.totalUsageLimit) {
+    if (hasTotalLimit && (coupon.usedCount || 0) >= coupon.totalUsageLimit) {
       throw new Error(`Coupon "${cleanCode}" usage limit has been reached.`);
     }
 
@@ -227,7 +228,8 @@ class CouponService {
       const data = doc.data();
       const current = (data.usedCount || 0) + 1;
       const totalLimit = data.totalUsageLimit;
-      const isExhausted = Boolean(totalLimit && current >= totalLimit);
+      const hasTotalLimit = totalLimit !== undefined && totalLimit !== null;
+      const isExhausted = Boolean(hasTotalLimit && current >= totalLimit);
 
       transaction.update(docRef, {
         usedCount: current,
@@ -264,7 +266,8 @@ class CouponService {
       const data = doc.data();
       const current = Math.max(0, (data.usedCount || 0) - 1);
       const totalLimit = data.totalUsageLimit;
-      const canReactivate = Boolean(totalLimit && current < totalLimit && data.deactivatedReason === 'redemptions_exhausted');
+      const hasTotalLimit = totalLimit !== undefined && totalLimit !== null;
+      const canReactivate = Boolean(hasTotalLimit && current < totalLimit && data.deactivatedReason === 'redemptions_exhausted');
 
       transaction.update(docRef, {
         usedCount: current,
@@ -289,9 +292,10 @@ class CouponService {
     for (const d of snap.docs) {
       const data = d.data();
       const totalLimit = data.totalUsageLimit;
+      const hasTotalLimit = totalLimit !== undefined && totalLimit !== null;
       const used = data.usedCount || 0;
       let isActive = data.isActive !== false;
-      if (totalLimit && used >= totalLimit) {
+      if (hasTotalLimit && used >= totalLimit) {
         isActive = false;
         if (data.isActive !== false) {
           try {
@@ -303,7 +307,7 @@ class CouponService {
         code: d.id,
         ...data,
         isActive,
-        isExhausted: Boolean(totalLimit && used >= totalLimit),
+        isExhausted: Boolean(hasTotalLimit && used >= totalLimit),
         minOrderFormatted: formatINR(data.minOrderValuePaise || 0),
         maxDiscountFormatted: data.maxDiscountPaise ? formatINR(data.maxDiscountPaise) : null
       });
@@ -341,9 +345,13 @@ class CouponService {
         : {}),
       startDate: data.startDate ? (toDateValue(data.startDate) || new Date()) : new Date(),
       expiryDate: data.expiryDate ? (toDateValue(data.expiryDate) || new Date('2030-12-31')) : new Date('2030-12-31'),
-      totalUsageLimit: data.totalUsageLimit ? parseInt(data.totalUsageLimit, 10) : null,
+      totalUsageLimit: (data.totalUsageLimit !== undefined && data.totalUsageLimit !== null && data.totalUsageLimit !== '')
+        ? Math.max(0, parseInt(data.totalUsageLimit, 10) || 0)
+        : null,
       usedCount: 0,
-      perCustomerLimit: parseInt(data.perCustomerLimit, 10) || 1,
+      perCustomerLimit: (data.perCustomerLimit !== undefined && data.perCustomerLimit !== null && data.perCustomerLimit !== '')
+        ? Math.max(1, parseInt(data.perCustomerLimit, 10) || 1)
+        : 1,
       isActive: data.isActive !== false,
       createdAt: new Date(),
       updatedAt: new Date()
@@ -434,5 +442,7 @@ class CouponService {
   }
 }
 
-module.exports = new CouponService();
+const instance = new CouponService();
+instance.buildRedemptionDocId = buildRedemptionDocId;
+module.exports = instance;
 

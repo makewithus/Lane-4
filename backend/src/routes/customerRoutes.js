@@ -22,11 +22,11 @@ router.get('/addresses', customerController.listAddresses);
 router.post(
   '/addresses',
   [
-    body('addressee').notEmpty().withMessage('Addressee name is required'),
-    body('addressLine1').notEmpty().withMessage('Street address is required'),
-    body('postalCode').notEmpty().withMessage('Postal code is required'),
-    body('city').notEmpty().withMessage('City is required'),
-    body('state').notEmpty().withMessage('State is required')
+    body('addressee').isString().withMessage('Addressee name must be a string').trim().notEmpty().withMessage('Addressee name is required'),
+    body('addressLine1').isString().withMessage('Street address must be a string').trim().notEmpty().withMessage('Street address is required'),
+    body('postalCode').isString().withMessage('Postal code must be a string').trim().notEmpty().withMessage('Postal code is required'),
+    body('city').isString().withMessage('City must be a string').trim().notEmpty().withMessage('City is required'),
+    body('state').isString().withMessage('State must be a string').trim().notEmpty().withMessage('State is required')
   ],
   validateRequest,
   customerController.addAddress

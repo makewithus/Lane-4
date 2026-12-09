@@ -108,7 +108,7 @@
     if (window.__LANE4_NAV_INITIALIZED__ || document.querySelector('script[src*="lane4-nav.js"]')) return;
     try {
       const s = document.createElement('script');
-      s.src = window.LANE4.resolveAssetUrl('js/lane4-nav.js?v=1.5');
+      s.src = window.LANE4.resolveAssetUrl('js/lane4-nav.js?v=1.6');
       s.defer = true;
       document.head.appendChild(s);
     } catch (_) {}
@@ -210,6 +210,8 @@
               const curPHref = (ex.querySelector('.lane4-hc-btn-primary')?.getAttribute('href') || '').trim();
               const curSText = (ex.querySelector('.lane4-hc-btn-secondary')?.textContent || '').trim();
               const curSHref = (ex.querySelector('.lane4-hc-btn-secondary')?.getAttribute('href') || '').trim();
+              const curTicker = (ex.getAttribute('data-ticker') || '').trim();
+              const curAlignRight = Boolean(ex.querySelector('img.lane4-hc-bg')?.classList.contains('lane4-hc-bg--right'));
               return (
                 imgSrc !== String(sl.imageUrl || '').trim() ||
                 curTitle !== nextTitle ||
@@ -219,7 +221,9 @@
                 curPText !== String(sl.primaryText || '').trim() ||
                 curPHref !== String(sl.primaryHref || '').trim() ||
                 curSText !== String(sl.secondaryText || '').trim() ||
-                curSHref !== String(sl.secondaryHref || '').trim()
+                curSHref !== String(sl.secondaryHref || '').trim() ||
+                curTicker !== String(sl.ticker || '').trim() ||
+                curAlignRight !== Boolean(sl.alignRight)
               );
             });
 

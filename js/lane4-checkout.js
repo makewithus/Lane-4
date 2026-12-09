@@ -119,59 +119,72 @@
     }
 
     // 3. Pre-fill customer information if signed in or prompt login
-    const user = window.LANE4.getUser();
-    if (user) {
-      const emailInput = document.querySelector('input[name="email"], #wf-ecom-email');
-      if (emailInput && !emailInput.value) emailInput.value = user.email || '';
-      const nameInput = document.querySelector('input[name="name"], .w-commerce-commercecheckoutshippingfullname');
-      const candidateName = user.displayName || user.name || user.fullName || (user.email ? user.email.split('@')[0].charAt(0).toUpperCase() + user.email.split('@')[0].slice(1) : '');
-      if (nameInput && !nameInput.value && candidateName) nameInput.value = candidateName;
-      const phoneInput = document.querySelector('#lane4-checkout-phone, input[type="tel"]');
-      if (phoneInput && !phoneInput.value && user.phoneNumber) phoneInput.value = normalizeIndianPhoneInput(user.phoneNumber);
-    } else {
-      setTimeout(() => {
-        if (window.LANE4_AUTH && window.LANE4_AUTH.open) {
-          window.LANE4_AUTH.open('login');
-          if (window.LANE4_AUTH.showAlert) {
-            window.LANE4_AUTH.showAlert('Please sign in or create an account to complete checkout and place your order.', 'info');
-          }
-        }
-      }, 300);
-
-      const mainContainer = document.querySelector('.w-commerce-commercelayoutmain') || document.querySelector('form');
-      if (mainContainer && !document.getElementById('lane4-checkout-auth-banner')) {
-        const banner = document.createElement('div');
-        banner.id = 'lane4-checkout-auth-banner';
-        banner.style.cssText = 'margin-bottom:24px;background:#ffffff;border:1px solid #111111;border-left:3px solid #b91c1c;border-radius:0px;padding:16px 20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;font-family:\'Generalsans\',\'General Sans\',sans-serif;';
-        banner.innerHTML = `
-          <div style="display:flex;align-items:center;gap:12px;">
-            <div style="width:36px;height:36px;border-radius:0px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="0" ry="0"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-            </div>
-            <div>
-              <div style="font-size:14px;font-weight:500;color:#111111;">Sign In Required to Complete Checkout</div>
-              <div style="font-size:12.5px;color:#666666;line-height:1.4;">Please sign in or create a swimmer account to complete your order and submit payment.</div>
-            </div>
-          </div>
-          <button type="button" id="lane4-checkout-login-trigger" style="background:#000000;color:#ffffff;border:1px solid #000000;padding:10px 18px;border-radius:0px;font-size:11.5px;font-weight:500;letter-spacing:0.8px;text-transform:uppercase;cursor:pointer;">
-            SIGN IN / REGISTER &rarr;
-          </button>
-        `;
-        mainContainer.insertBefore(banner, mainContainer.firstChild);
-        const trig = banner.querySelector('#lane4-checkout-login-trigger');
-        if (trig) {
-          trig.onclick = () => {
-            if (window.LANE4_AUTH && window.LANE4_AUTH.open) {
+    let hasShownCheckoutAuthPrompt = false;
+    function syncCheckoutAuthState() {
+      const user = window.LANE4.getUser();
+      const existingBanner = document.getElementById('lane4-checkout-auth-banner');
+      if (user) {
+        if (existingBanner) existingBanner.remove();
+        const emailInput = document.querySelector('input[name="email"], #wf-ecom-email');
+        if (emailInput && !emailInput.value) emailInput.value = user.email || '';
+        const nameInput = document.querySelector('input[name="name"], .w-commerce-commercecheckoutshippingfullname');
+        const candidateName = user.displayName || user.name || user.fullName || (user.email ? user.email.split('@')[0].charAt(0).toUpperCase() + user.email.split('@')[0].slice(1) : '');
+        if (nameInput && !nameInput.value && candidateName) nameInput.value = candidateName;
+        const phoneInput = document.querySelector('#lane4-checkout-phone, input[type="tel"]');
+        if (phoneInput && !phoneInput.value && user.phoneNumber) phoneInput.value = normalizeIndianPhoneInput(user.phoneNumber);
+        setupSavedAddressesDropdown();
+      } else {
+        const savedAddrWrap = document.getElementById('lane4-saved-addresses-selector-wrapper');
+        if (savedAddrWrap) savedAddrWrap.remove();
+        if (!hasShownCheckoutAuthPrompt) {
+          hasShownCheckoutAuthPrompt = true;
+          setTimeout(() => {
+            if (!window.LANE4.getUser() && window.LANE4_AUTH && window.LANE4_AUTH.open) {
               window.LANE4_AUTH.open('login');
+              if (window.LANE4_AUTH.showAlert) {
+                window.LANE4_AUTH.showAlert('Please sign in or create an account to complete checkout and place your order.', 'info');
+              }
             }
-          };
+          }, 300);
+        }
+
+        const mainContainer = document.querySelector('.w-commerce-commercelayoutmain') || document.querySelector('form');
+        if (mainContainer && !existingBanner) {
+          const banner = document.createElement('div');
+          banner.id = 'lane4-checkout-auth-banner';
+          banner.style.cssText = 'margin-bottom:24px;background:#ffffff;border:1px solid #111111;border-left:3px solid #b91c1c;border-radius:0px;padding:16px 20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;font-family:\'Generalsans\',\'General Sans\',sans-serif;';
+          banner.innerHTML = `
+            <div style="display:flex;align-items:center;gap:12px;">
+              <div style="width:36px;height:36px;border-radius:0px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="0" ry="0"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+              </div>
+              <div>
+                <div style="font-size:14px;font-weight:500;color:#111111;">Sign In Required to Complete Checkout</div>
+                <div style="font-size:12.5px;color:#666666;line-height:1.4;">Please sign in or create a swimmer account to complete your order and submit payment.</div>
+              </div>
+            </div>
+            <button type="button" id="lane4-checkout-login-trigger" style="background:#000000;color:#ffffff;border:1px solid #000000;padding:10px 18px;border-radius:0px;font-size:11.5px;font-weight:500;letter-spacing:0.8px;text-transform:uppercase;cursor:pointer;">
+              SIGN IN / REGISTER &rarr;
+            </button>
+          `;
+          mainContainer.insertBefore(banner, mainContainer.firstChild);
+          const trig = banner.querySelector('#lane4-checkout-login-trigger');
+          if (trig) {
+            trig.onclick = () => {
+              if (window.LANE4_AUTH && window.LANE4_AUTH.open) {
+                window.LANE4_AUTH.open('login');
+              }
+            };
+          }
         }
       }
     }
 
+    syncCheckoutAuthState();
+    window.addEventListener('lane4:auth-changed', syncCheckoutAuthState);
+
     // 4. Setup State & City Dropdowns, Saved Addresses and strict input restrictions
     setupStateAndCityDropdowns();
-    setupSavedAddressesDropdown();
     setupInputRestrictions();
 
     // 5. Calculate initial quote & render items and summary
@@ -402,6 +415,8 @@
       checkoutQuote = quoteRes.data;
       if (checkoutQuote.coupon && checkoutQuote.coupon.isValid) {
         activeCoupon = checkoutQuote.coupon.code;
+      } else if (couponCode !== undefined) {
+        activeCoupon = null;
       }
       renderOrderItems();
       renderOrderSummary();
@@ -525,6 +540,7 @@
             msg.textContent = `Applied! Saved ${checkoutQuote.pricing.couponDiscountFormatted}`;
           }
         } else {
+          activeCoupon = null;
           if (msg) {
             msg.style.display = 'block';
             msg.style.color = '#ef4444';

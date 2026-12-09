@@ -64,7 +64,7 @@ class ShippingService {
     };
   }
 
-  async updateShippingSettings(data) {
+  async updateShippingSettings(data = {}) {
     const db = getDb();
     const docRef = db.collection('shippingSettings').doc('global');
     const updates = {
@@ -72,13 +72,25 @@ class ShippingService {
     };
 
     if (data.baseShippingCharge !== undefined) {
-      updates.baseShippingChargePaise = rupeesToPaise(data.baseShippingCharge);
+      updates.baseShippingChargePaise = Math.max(0, rupeesToPaise(data.baseShippingCharge));
+    } else if (data.baseShippingChargePaise !== undefined) {
+      updates.baseShippingChargePaise = Math.max(0, Math.round(Number(data.baseShippingChargePaise) || 0));
+    } else if (data.standardRatePaise !== undefined) {
+      updates.baseShippingChargePaise = Math.max(0, Math.round(Number(data.standardRatePaise) || 0));
     }
+
     if (data.freeShippingThreshold !== undefined) {
-      updates.freeShippingThresholdPaise = rupeesToPaise(data.freeShippingThreshold);
+      updates.freeShippingThresholdPaise = Math.max(0, rupeesToPaise(data.freeShippingThreshold));
+    } else if (data.freeShippingThresholdPaise !== undefined) {
+      updates.freeShippingThresholdPaise = Math.max(0, Math.round(Number(data.freeShippingThresholdPaise) || 0));
     }
-    if (data.estimatedDeliveryDays !== undefined) {
-      updates.estimatedDeliveryDays = data.estimatedDeliveryDays;
+
+    const transitDays = data.estimatedDeliveryDays !== undefined ? data.estimatedDeliveryDays : data.estimatedTransitDays;
+    if (transitDays !== undefined && transitDays !== null) {
+      const cleaned = String(transitDays).trim();
+      if (cleaned) {
+        updates.estimatedDeliveryDays = cleaned;
+      }
     }
 
     await docRef.set(updates, { merge: true });

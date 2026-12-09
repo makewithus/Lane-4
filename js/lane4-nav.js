@@ -121,7 +121,7 @@
       return cachedProducts;
     }
     if (productsFetchPromise) return productsFetchPromise;
-    productsFetchPromise = apiGet('/products')
+    productsFetchPromise = apiGet('/products?limit=200')
       .then(res => {
         const list = (res && res.data && Array.isArray(res.data.products) ? res.data.products : null) ||
           (res && Array.isArray(res.data) ? res.data : []);
@@ -386,7 +386,7 @@
               <button type="button" class="lane4-drawer-item lane4-drawer-item--trigger" data-drawer-open-brands>
                 <span class="lane4-drawer-item-left">
                   <span class="lane4-drawer-item-title">Brands</span>
-                  <span class="lane4-drawer-pill">0${BRANDS.length}</span>
+                  <span class="lane4-drawer-pill">${String(BRANDS.length).padStart(2, '0')}</span>
                 </span>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
               </button>
@@ -515,6 +515,9 @@
         })).filter(b => b.slug && b.name);
         window.LANE4.BRANDS = BRANDS;
         refreshNavBrandElements();
+        if (searchOverlay && searchOverlay.classList.contains('is-open')) {
+          renderSearchBody(searchInput ? searchInput.value : '');
+        }
         window.dispatchEvent(new CustomEvent('lane4:brands-updated', { detail: BRANDS }));
       }
     }).catch(() => {});

@@ -185,18 +185,18 @@ async function runReconciliation() {
 
   // 6. UNPUBLISH TEST PRODUCT 'TEST C' (BUG 17)
   const testProductSnap = await db.collection('products').where('sku', '==', 'L4-TEST').get();
-  testProductSnap.forEach(async (doc) => {
+  for (const doc of testProductSnap.docs) {
     await doc.ref.update({
       isPublished: false,
       status: 'draft',
       updatedAt: now
     });
     console.log(`[BUG 17] Unshared/Unpublished test product "${doc.data().name}" (SKU: ${doc.data().sku})`);
-  });
+  }
 
   // 7. FIX PRO KICKBOARD BROKEN IMAGE (BUG 28)
   const kickboardSnap = await db.collection('products').where('slug', '==', 'pro-kickboard-hydro-flow').get();
-  kickboardSnap.forEach(async (doc) => {
+  for (const doc of kickboardSnap.docs) {
     const images = [
       {
         url: '6424266ea05809dff501d86e/lane4-X8RgOcqugtQ-640x960.jpg',
@@ -216,7 +216,7 @@ async function runReconciliation() {
       updatedAt: now
     });
     console.log(`[BUG 28] Replaced broken Cloudinary image for Pro Kickboard Hydro Flow with verified local asset`);
-  });
+  }
 
   console.log('--- RECONCILIATION COMPLETED SUCCESSFULLY ---');
   process.exit(0);

@@ -295,8 +295,9 @@ if (config.env === 'production' && process.env.SERVE_FRONTEND !== 'true') {
     }
   };
 
-  // Payment proof screenshots under /uploads/payments strictly require authenticated Admin staff
+  // Payment proof screenshots under /uploads/payments and /uploads/payment_proofs strictly require authenticated Admin staff
   app.use('/uploads/payments', authenticate, requireAdmin, express.static(path.join(uploadsRoot, 'payments'), staticOpts));
+  app.use('/uploads/payment_proofs', authenticate, requireAdmin, express.static(path.join(uploadsRoot, 'payment_proofs'), staticOpts));
   app.use('/uploads', (req, res, next) => {
     let decodedRel;
     try {
@@ -307,7 +308,12 @@ if (config.env === 'production' && process.env.SERVE_FRONTEND !== 'true') {
     if (!decodedRel) {
       return res.status(404).end();
     }
-    if (decodedRel === '/payments' || decodedRel.startsWith('/payments/')) {
+    if (
+      decodedRel === '/payments' ||
+      decodedRel.startsWith('/payments/') ||
+      decodedRel === '/payment_proofs' ||
+      decodedRel.startsWith('/payment_proofs/')
+    ) {
       return authenticate(req, res, (authErr) => {
         if (authErr) return next(authErr);
         return requireAdmin(req, res, next);

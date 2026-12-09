@@ -3,7 +3,7 @@
  * Styled to perfectly match The Lane4 Performance Store design system.
  */
 
-window.LANE4_VALIDATION = {
+window.LANE4_VALIDATION = Object.assign(window.LANE4_VALIDATION || {}, {
   isValidEmail: function (email) {
     if (!email || typeof email !== 'string') return false;
     const re = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
@@ -30,7 +30,7 @@ window.LANE4_VALIDATION = {
     if (!pin) return false;
     return /^\d{6}$/.test(String(pin).trim());
   }
-};
+});
 
 window.INDIAN_STATES = [
   "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", "Goa", "Gujarat", "Haryana", 
@@ -1263,7 +1263,7 @@ window.INDIAN_STATES = [
               alertEl.className = 'lane4-auth-alert error';
               alertEl.innerHTML = `
                 <div style="font-size:12.5px;line-height:1.4;margin-bottom:8px;">
-                  No customer account found with <strong>${email}</strong>.
+                  No customer account found with <strong>${escapeHtml(email)}</strong>.
                 </div>
                 <button type="button" id="lane4-btn-quick-create" style="background:#000000;color:#ffffff;border:1px solid #000000;border-radius:0px;padding:9px 14px;font-size:13px;font-weight:400;cursor:pointer;display:inline-flex;align-items:center;gap:6px;letter-spacing:0.3px;">
                   <span>Create account with this email &rarr;</span>
@@ -1513,11 +1513,27 @@ window.INDIAN_STATES = [
   }
 
   let customerOrdersCache = [];
+  let cachedStoreUpiId = null;
+  let storeUpiFetchPromise = null;
   let activeViewingOrderId = null;
   let activeViewingOrderData = null;
   let swimmerRealtimeTimer = null;
   let lastTrackedQuery = null;
   const orderSyncChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('lane4_orders_channel') : null;
+
+  async function resolveStoreUpiId() {
+    if (cachedStoreUpiId) return cachedStoreUpiId;
+    if (!storeUpiFetchPromise) {
+      storeUpiFetchPromise = window.lane4ApiRequest('/store/payment-settings')
+        .then(res => {
+          const upi = res && res.data && res.data.upiId ? String(res.data.upiId).trim() : '';
+          if (upi) cachedStoreUpiId = upi;
+          return cachedStoreUpiId || 'lane4swim@upi';
+        })
+        .catch(() => 'lane4swim@upi');
+    }
+    return storeUpiFetchPromise;
+  }
 
   const statusDisplayMap = {
     'pending_payment': 'Pending Payment',
@@ -1528,6 +1544,8 @@ window.INDIAN_STATES = [
     'out_for_delivery': 'Out For Delivery',
     'delivered': 'Delivered',
     'cancelled': 'Cancelled',
+    'returned': 'Returned',
+    'refunded': 'Refunded',
     'payment_rejected': 'Payment Rejected'
   };
 
@@ -1583,7 +1601,7 @@ window.INDIAN_STATES = [
     const isPaymentRejected = pst === 'payment_rejected' || pst === 'rejected' || st === 'payment_rejected';
     const isStep2Done = isPaymentVerified || ['confirmed', 'processing', 'shipped', 'out_for_delivery', 'delivered'].includes(st);
     const isVerificationPending = st === 'payment_verification' || pst === 'verification_pending';
-    const isAwaitingProof = !isStep2Done && !isPaymentRejected && !isVerificationPending;
+    const isAwaitingProof = !isStep2Done && !isPaymentRejected && !isVerificationPending && !['cancelled', 'returned', 'refunded'].includes(st);
 
     let step2Text = '● 2. Awaiting Payment Proof';
     let step2Color = '#d97706';
@@ -1736,7 +1754,7 @@ window.INDIAN_STATES = [
 
       return `
         <div style="display:flex;align-items:center;gap:14px;padding:12px 0;${idx < items.length - 1 ? 'border-bottom:1px solid #f1f5f9;' : ''}">
-          <img src="${imgUrl}" alt="${escapeHtml(it.name || 'Product')}" style="width:56px;height:56px;border-radius:0px;object-fit:cover;border:1px solid #e2e8f0;flex-shrink:0;background:#f8fafc;" onerror="this.onerror=null;this.src='6424266ea05809dff501d86e/lane4-6dbhNuWa5oI-640x640.jpg';" />
+          <img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(it.name || 'Product')}" style="width:56px;height:56px;border-radius:0px;object-fit:cover;border:1px solid #e2e8f0;flex-shrink:0;background:#f8fafc;" onerror="this.onerror=null;this.src='6424266ea05809dff501d86e/lane4-6dbhNuWa5oI-640x640.jpg';" />
           <div style="flex:1;min-width:0;">
             <div style="font-size:13.5px;font-weight:600;color:#0f172a;line-height:1.35;">${escapeHtml(it.name || 'Lane4 Item')}</div>
             ${variantDesc ? `<div style="font-size:11.5px;color:#64748b;margin-top:2px;">${escapeHtml(variantDesc)}</div>` : ''}
@@ -1780,7 +1798,7 @@ window.INDIAN_STATES = [
             <div style="font-size:19px;font-weight:700;color:#0f172a;margin-top:2px;font-variant-numeric:tabular-nums;">${payableText}</div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;margin-top:8px;">
               <span style="font-size:10px;font-weight:700;padding:3px 9px;border-radius:0px;border:1px solid #0f172a;background:#ffffff;color:#0f172a;text-transform:uppercase;letter-spacing:0.6px;">
-                ${getOrderStatusBadge(ord.status)}
+                ${escapeHtml(getOrderStatusBadge(ord.status))}
               </span>
               <span style="font-size:10px;font-weight:700;padding:3px 9px;border-radius:0px;border:1px solid transparent;background:${stepper.paymentBadgeBg};color:${stepper.paymentBadgeColor};text-transform:uppercase;letter-spacing:0.6px;">
                 ${stepper.paymentBadgeText}
@@ -1881,8 +1899,8 @@ window.INDIAN_STATES = [
           </div>
           <div style="font-size:12.5px;color:#334155;line-height:1.5;margin-bottom:12px;">
             ${stepper.isPaymentRejected
-              ? `Your previous payment verification was not approved. Please ensure you have transferred <strong>${payableText}</strong> to UPI ID <code>lane4swim@upi</code>, then upload a new payment screenshot with your valid 12-digit UTR number.`
-              : `Please transfer <strong>${payableText}</strong> to merchant UPI ID <code>lane4swim@upi</code>, then enter your 12-digit bank UTR reference and upload your payment screenshot below to confirm your order.`}
+              ? `Your previous payment verification was not approved. Please ensure you have transferred <strong>${escapeHtml(payableText)}</strong> to UPI ID <code id="lane4-resubmit-upi-code">${escapeHtml(cachedStoreUpiId || payment.upiId || 'lane4swim@upi')}</code>, then upload a new payment screenshot with your valid 12-digit UTR number.`
+              : `Please transfer <strong>${escapeHtml(payableText)}</strong> to merchant UPI ID <code id="lane4-resubmit-upi-code">${escapeHtml(cachedStoreUpiId || payment.upiId || 'lane4swim@upi')}</code>, then enter your 12-digit bank UTR reference and upload your payment screenshot below to confirm your order.`}
           </div>
           <form id="lane4-resubmit-payment-form">
             <div class="lane4-auth-form-group" style="margin-bottom:10px;">
@@ -1935,6 +1953,10 @@ window.INDIAN_STATES = [
     // Bind Resubmit Payment Proof handler
     const resubmitForm = document.getElementById('lane4-resubmit-payment-form');
     if (resubmitForm) {
+      resolveStoreUpiId().then(liveUpi => {
+        const upiCodeEl = document.getElementById('lane4-resubmit-upi-code');
+        if (upiCodeEl && liveUpi) upiCodeEl.textContent = liveUpi;
+      });
       resubmitForm.onsubmit = async (e) => {
         e.preventDefault();
         const utrInput = document.getElementById('lane4-resubmit-utr');
@@ -2521,14 +2543,14 @@ window.INDIAN_STATES = [
       listEl.innerHTML = addrs.map(a => `
         <div style="background:#ffffff;border:1.5px solid #000000;border-radius:0px;padding:12px;margin-bottom:8px;position:relative;">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-            <div style="font-size:13px;font-weight:600;color:#000000;letter-spacing:0.5px;text-transform:uppercase;">${a.addressee || 'Delivery Address'}</div>
-            <button type="button" class="lane4-delete-addr-btn" data-id="${a.addressId || a.id}" style="background:#ffffff;border:1px solid #dc2626;color:#dc2626;border-radius:0px;font-size:10.5px;font-weight:600;letter-spacing:0.8px;text-transform:uppercase;cursor:pointer;padding:3px 8px;">Delete</button>
+            <div style="font-size:13px;font-weight:600;color:#000000;letter-spacing:0.5px;text-transform:uppercase;">${escapeHtml(a.addressee || 'Delivery Address')}</div>
+            <button type="button" class="lane4-delete-addr-btn" data-id="${escapeHtml(a.addressId || a.id || '')}" style="background:#ffffff;border:1px solid #dc2626;color:#dc2626;border-radius:0px;font-size:10.5px;font-weight:600;letter-spacing:0.8px;text-transform:uppercase;cursor:pointer;padding:3px 8px;">Delete</button>
           </div>
           <div style="font-size:12px;color:#333333;margin-top:4px;line-height:1.4;">
-            ${a.addressLine1}${a.addressLine2 ? ', ' + a.addressLine2 : ''}<br>
-            ${a.city}, ${a.state} - PIN ${a.postalCode}
+            ${escapeHtml(a.addressLine1 || '')}${a.addressLine2 ? ', ' + escapeHtml(a.addressLine2) : ''}<br>
+            ${escapeHtml(a.city || '')}, ${escapeHtml(a.state || '')} - PIN ${escapeHtml(a.postalCode || '')}
           </div>
-          ${a.phone ? `<div style="font-size:11.5px;color:#555555;margin-top:3px;">Phone: ${a.phone}</div>` : ''}
+          ${a.phone ? `<div style="font-size:11.5px;color:#555555;margin-top:3px;">Phone: ${escapeHtml(a.phone)}</div>` : ''}
         </div>
       `).join('');
 
@@ -2718,7 +2740,7 @@ window.INDIAN_STATES = [
       if (orderAccessToken) {
         url += `?token=${encodeURIComponent(orderAccessToken)}`;
       }
-      const token = localStorage.getItem('lane4_customer_token');
+      const token = (window.LANE4 && window.LANE4.getToken ? window.LANE4.getToken() : localStorage.getItem('lane4_auth_token'));
       const headers = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
       if (orderAccessToken) headers['x-order-token'] = orderAccessToken;

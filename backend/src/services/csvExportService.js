@@ -266,10 +266,21 @@ class CsvExportService {
 
       // Lookup variant prices from products collection so Price (INR) is populated accurately
       const priceBySku = new Map();
+      const deletedProductIds = new Set();
+      const deletedSkus = new Set();
       try {
         const prodSnap = await db.collection('products').get();
         for (const pDoc of prodSnap.docs) {
           const pData = pDoc.data() || {};
+          if (pData.isDeleted === true) {
+            deletedProductIds.add(pDoc.id);
+            if (pData.id) deletedProductIds.add(pData.id);
+            if (pData.sku) deletedSkus.add(pData.sku);
+            for (const v of (pData.variants || [])) {
+              if (v && v.sku) deletedSkus.add(v.sku);
+            }
+            continue;
+          }
           const fallbackPrice = pData.salePricePaise || pData.regularPricePaise || 0;
           for (const v of (pData.variants || [])) {
             if (v && v.sku) {
@@ -317,6 +328,10 @@ class CsvExportService {
           if (clientDisconnected || res.writableEnded || res.destroyed) break;
 
           const item = doc.data();
+          const skuKeyCheck = item.sku || doc.id || '';
+          if ((item.productId && deletedProductIds.has(item.productId)) || (skuKeyCheck && deletedSkus.has(skuKeyCheck))) {
+            continue;
+          }
 
           // Filtering
           if (filters.lowStockOnly === true || filters.lowStockOnly === 'true') {
@@ -415,7 +430,7 @@ class CsvExportService {
         for (const oDoc of ordSnap.docs) {
           const o = oDoc.data() || {};
           const st = (o.status || o.orderStatus || '').toLowerCase();
-          if (['cancelled', 'returned', 'refunded'].includes(st)) continue;
+          if (['cancelled', 'returned', 'refunded', 'payment_rejected'].includes(st) || o.paymentStatus !== 'verified') continue;
           const spendPaise = Number(o.pricing?.finalPayablePaise ?? o.pricing?.totalPaise ?? 0) || 0;
           if (o.customerId) {
             const cur = orderStatsByUid.get(o.customerId) || { count: 0, spendPaise: 0 };
@@ -487,7 +502,8 @@ class CsvExportService {
             const s = filters.search.toLowerCase().trim();
             const matchEmail = u.email && u.email.toLowerCase().includes(s);
             const matchName = u.displayName && u.displayName.toLowerCase().includes(s);
-            const matchPhone = u.phone && u.phone.includes(s);
+            const rawPhoneSearch = String(u.phone || u.phoneNumber || '').toLowerCase();
+            const matchPhone = rawPhoneSearch.includes(s);
             if (!matchEmail && !matchName && !matchPhone) continue;
           }
 

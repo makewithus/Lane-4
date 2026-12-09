@@ -336,16 +336,34 @@ class GstInvoiceService {
       (orderData.pricing && (orderData.pricing.itemsSubtotalPaise || orderData.pricing.subtotalPaise || orderData.pricing.itemsTotalPaise)) ||
       computedRawSubtotal;
 
-    let allocatedDiscountAcc = 0;
-    const itemDiscounts = rawItems.map((it, idx) => {
+    const rawDiscounts = rawItems.map((it) => {
       const lineTotal = this._resolveLineItemUnitAndTotalPaise(it).lineTotalPaise;
-      if (idx === rawItems.length - 1) {
-        return Math.max(0, discountPaise - allocatedDiscountAcc);
-      }
-      const d = itemsSubtotalPaise > 0 ? Math.floor((discountPaise * lineTotal) / itemsSubtotalPaise) : 0;
-      allocatedDiscountAcc += d;
-      return d;
+      const exact = itemsSubtotalPaise > 0 ? (discountPaise * lineTotal) / itemsSubtotalPaise : 0;
+      const base = Math.min(lineTotal, Math.floor(exact));
+      return { base, lineTotal, frac: exact - Math.floor(exact) };
     });
+
+    const cappedTotalDiscount = Math.min(discountPaise, itemsSubtotalPaise);
+    let allocatedTotal = rawDiscounts.reduce((sum, entry) => sum + entry.base, 0);
+    let remainder = Math.max(0, cappedTotalDiscount - allocatedTotal);
+
+    if (remainder > 0) {
+      const indicesByFrac = rawDiscounts
+        .map((entry, idx) => ({ idx, frac: entry.frac }))
+        .sort((a, b) => b.frac - a.frac);
+      for (const { idx } of indicesByFrac) {
+        if (remainder <= 0) break;
+        const entry = rawDiscounts[idx];
+        const headroom = entry.lineTotal - entry.base;
+        if (headroom > 0) {
+          const add = Math.min(remainder, headroom);
+          entry.base += add;
+          remainder -= add;
+        }
+      }
+    }
+
+    const itemDiscounts = rawDiscounts.map(entry => entry.base);
 
     // 6. Calculate item-level GST breakdowns on discounted effective values
     const items = rawItems.map((it, idx) => {
@@ -532,7 +550,13 @@ class GstInvoiceService {
       return true;
     }
 
-    // 2. Registered order: strictly require exact customer UID match
+    // 2. Cryptographic orderAccessToken (supports guests and customers with saved order token)
+    if (orderAccessToken) {
+      const isValid = verifyOrderAccessToken(orderId, orderData.customerEmail, orderAccessToken);
+      if (isValid) return true;
+    }
+
+    // 3. Registered order: strictly require exact customer UID match
     if (orderData.customerId) {
       if (callerUser && callerUser.uid && callerUser.uid === orderData.customerId) {
         return true;
@@ -541,12 +565,6 @@ class GstInvoiceService {
       err.statusCode = 403;
       err.code = 'FORBIDDEN';
       throw err;
-    }
-
-    // 3. Guest order: strictly require cryptographic orderAccessToken
-    if (orderAccessToken) {
-      const isValid = verifyOrderAccessToken(orderId, orderData.customerEmail, orderAccessToken);
-      if (isValid) return true;
     }
 
     const err = new Error('Access denied: You are not authorized to view the invoice for this order.');

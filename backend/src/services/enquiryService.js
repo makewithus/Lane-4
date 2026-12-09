@@ -12,45 +12,52 @@ function toEnquiryMillis(val) {
 }
 
 class EnquiryService {
-  async submitEnquiry({ type = 'general', name, email, phone = '', message }) {
+  async submitEnquiry({ type = 'general', name, email, phone = '', message } = {}) {
     const db = getDb();
     if (!db) throw new Error('Database unavailable');
 
-    const cleanEmail = email ? email.toLowerCase().trim() : '';
-    const cleanMsg = message ? message.trim() : '';
-    const cleanName = (name && name.trim()) ? name.trim() : '';
-    const cleanPhone = (phone || '').trim();
+    const badRequest = (msg) => {
+      const err = new Error(msg);
+      err.statusCode = 400;
+      return err;
+    };
+
+    const cleanType = typeof type === 'string' && type.trim() ? type.trim() : 'general';
+    const cleanEmail = typeof email === 'string' ? email.toLowerCase().trim() : '';
+    const cleanMsg = typeof message === 'string' ? message.trim() : '';
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
 
     if (!cleanName || cleanName.length < 2) {
-      throw new Error('Full name is required (at least 2 characters).');
+      throw badRequest('Full name is required (at least 2 characters).');
     }
     if (/\d/.test(cleanName)) {
-      throw new Error('Name must not contain any numbers.');
+      throw badRequest('Name must not contain any numbers.');
     }
     if (!/^[a-zA-Z\s\.\'\-]+$/.test(cleanName)) {
-      throw new Error('Name must contain only alphabets and spaces.');
+      throw badRequest('Name must contain only alphabets and spaces.');
     }
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
-      throw new Error('Please enter a valid email address.');
+      throw badRequest('Please enter a valid email address.');
     }
     if (!cleanPhone) {
-      throw new Error('Phone number is required.');
+      throw badRequest('Phone number is required.');
     }
     if (/[a-zA-Z]/.test(cleanPhone)) {
-      throw new Error('Phone number must not contain any text.');
+      throw badRequest('Phone number must not contain any text.');
     }
     const rawDigits = cleanPhone.replace(/[\s\-\(\)\+]/g, '');
     if (!/^(?:91)?[6-9]\d{9}$/.test(rawDigits)) {
-      throw new Error('Please enter a valid 10-digit Indian mobile number.');
+      throw badRequest('Please enter a valid 10-digit Indian mobile number.');
     }
     if (!cleanMsg || cleanMsg.length < 5) {
-      throw new Error('Message must be at least 5 characters long.');
+      throw badRequest('Message must be at least 5 characters long.');
     }
 
     const docRef = db.collection('enquiries').doc();
     const newEnquiry = {
       enquiryId: docRef.id,
-      type: type || 'general',
+      type: cleanType,
       name: cleanName,
       email: cleanEmail,
       phone: cleanPhone,
@@ -64,7 +71,7 @@ class EnquiryService {
     // Notify admin
     await db.collection('notifications').add({
       type: 'new_enquiry',
-      title: `New ${type.toUpperCase()} Enquiry Received`,
+      title: `New ${cleanType.toUpperCase()} Enquiry Received`,
       message: `${cleanName} (${cleanEmail}): ${cleanMsg.slice(0, 80)}...`,
       referenceId: docRef.id,
       isRead: false,

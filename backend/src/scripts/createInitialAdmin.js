@@ -10,7 +10,8 @@ const { getAuth, getDb } = require('../config/firebaseAdmin');
 const { config } = require('../config/environment');
 
 async function createAdmin() {
-  const email = process.argv[2] || config.adminBootstrap.email;
+  const rawEmail = process.argv[2] || config.adminBootstrap.email;
+  const email = rawEmail ? String(rawEmail).toLowerCase().trim() : '';
   const password = process.argv[3] || config.adminBootstrap.password;
   if (!email || !password) {
     console.error('ERROR: Email and password are required.');

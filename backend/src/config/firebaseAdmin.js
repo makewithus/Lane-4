@@ -14,6 +14,54 @@ let auth = null;
 // In-Memory Storage for isolated testing / offline simulation
 const memoryStore = new Map();
 
+function toComparableValue(val) {
+  if (val === undefined || val === null) return null;
+  if (val instanceof Date) return val.getTime();
+  if (typeof val === 'object') {
+    if (typeof val.toMillis === 'function') return val.toMillis();
+    if (typeof val._seconds === 'number') return val._seconds * 1000 + Math.floor((val._nanoseconds || 0) / 1e6);
+    if (typeof val.seconds === 'number') return val.seconds * 1000 + Math.floor((val.nanoseconds || 0) / 1e6);
+  }
+  return val;
+}
+
+function applyMemoryFieldMutation(target, key, v) {
+  if (key.includes('.')) {
+    const parts = key.split('.');
+    let cursor = target;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const p = parts[i];
+      if (!cursor[p] || typeof cursor[p] !== 'object' || Array.isArray(cursor[p])) {
+        cursor[p] = {};
+      } else {
+        cursor[p] = { ...cursor[p] };
+      }
+      cursor = cursor[p];
+    }
+    applyMemoryFieldMutation(cursor, parts[parts.length - 1], v);
+    return;
+  }
+
+  if (v && typeof v === 'object' && v._type === 'delete') {
+    delete target[key];
+  } else if (v && typeof v === 'object' && v._type === 'increment') {
+    target[key] = (target[key] || 0) + v.value;
+  } else if (v && typeof v === 'object' && (v._type === 'serverTimestamp' || (v.constructor && v.constructor.name === 'FieldValue'))) {
+    target[key] = new Date();
+  } else if (v && typeof v === 'object' && v._type === 'arrayUnion') {
+    const cur = Array.isArray(target[key]) ? [...target[key]] : [];
+    for (const el of v.elements) {
+      if (!cur.includes(el)) cur.push(el);
+    }
+    target[key] = cur;
+  } else if (v && typeof v === 'object' && v._type === 'arrayRemove') {
+    const cur = Array.isArray(target[key]) ? [...target[key]] : [];
+    target[key] = cur.filter(el => !v.elements.includes(el));
+  } else {
+    target[key] = v;
+  }
+}
+
 class MemoryQuery {
   constructor(collectionName, filters = [], orderBys = [], limitCount = null, startAfterCursor = null) {
     this.collectionName = collectionName;
@@ -88,9 +136,11 @@ class MemoryQuery {
 
     for (const ob of this.orderBys) {
       items.sort((a, b) => {
-        const valA = a.data[ob.field];
-        const valB = b.data[ob.field];
+        const valA = toComparableValue(a.data[ob.field]);
+        const valB = toComparableValue(b.data[ob.field]);
         if (valA === valB) return 0;
+        if (valA === null) return ob.direction === 'desc' ? 1 : -1;
+        if (valB === null) return ob.direction === 'desc' ? -1 : 1;
         const res = valA > valB ? 1 : -1;
         return ob.direction === 'desc' ? -res : res;
       });
@@ -104,9 +154,10 @@ class MemoryQuery {
       } else if (typeof this.startAfterCursor === 'object' && typeof this.startAfterCursor.data === 'function' && this.orderBys.length > 0) {
         const cursorData = this.startAfterCursor.data() || {};
         const primary = this.orderBys[0];
-        const cVal = cursorData[primary.field];
+        const cVal = toComparableValue(cursorData[primary.field]);
         items = items.filter(it => {
-          const v = it.data[primary.field];
+          const v = toComparableValue(it.data[primary.field]);
+          if (v === null || cVal === null) return false;
           return primary.direction === 'desc' ? v < cVal : v > cVal;
         });
       }
@@ -158,20 +209,7 @@ class MemoryDocRef {
       target = { ...docsMap.get(this.id) };
     }
     for (const [k, v] of Object.entries(data)) {
-      if (v && typeof v === 'object' && v._type === 'increment') {
-        target[k] = (target[k] || 0) + v.value;
-      } else if (v && typeof v === 'object' && v._type === 'arrayUnion') {
-        const cur = Array.isArray(target[k]) ? [...target[k]] : [];
-        for (const el of v.elements) {
-          if (!cur.includes(el)) cur.push(el);
-        }
-        target[k] = cur;
-      } else if (v && typeof v === 'object' && v._type === 'arrayRemove') {
-        const cur = Array.isArray(target[k]) ? [...target[k]] : [];
-        target[k] = cur.filter(el => !v.elements.includes(el));
-      } else {
-        target[k] = v;
-      }
+      applyMemoryFieldMutation(target, k, v);
     }
     docsMap.set(this.id, target);
     return { writeTime: new Date() };
@@ -186,22 +224,7 @@ class MemoryDocRef {
     const existing = docsMap.get(this.id);
     const updated = { ...existing };
     for (const [k, v] of Object.entries(data)) {
-      if (v && typeof v === 'object' && v._type === 'increment') {
-        updated[k] = (updated[k] || 0) + v.value;
-      } else if (v && typeof v === 'object' && (v._type === 'serverTimestamp' || (v.constructor && v.constructor.name === 'FieldValue'))) {
-        updated[k] = new Date();
-      } else if (v && typeof v === 'object' && v._type === 'arrayUnion') {
-        const cur = Array.isArray(updated[k]) ? [...updated[k]] : [];
-        for (const el of v.elements) {
-          if (!cur.includes(el)) cur.push(el);
-        }
-        updated[k] = cur;
-      } else if (v && typeof v === 'object' && v._type === 'arrayRemove') {
-        const cur = Array.isArray(updated[k]) ? [...updated[k]] : [];
-        updated[k] = cur.filter(el => !v.elements.includes(el));
-      } else {
-        updated[k] = v;
-      }
+      applyMemoryFieldMutation(updated, k, v);
     }
     docsMap.set(this.id, updated);
     return { writeTime: new Date() };
@@ -238,17 +261,64 @@ class MemoryCollectionRef extends MemoryQuery {
   }
 }
 
+let memoryTxTail = Promise.resolve();
+
 const memoryFirestore = {
   collection: (name) => new MemoryCollectionRef(name),
-  runTransaction: async (updateFunction) => {
-    // Transaction wrapper for memory store
-    const transaction = {
-      get: async (docRef) => docRef.get(),
-      set: (docRef, data, options) => docRef.set(data, options),
-      update: (docRef, data) => docRef.update(data),
-      delete: (docRef) => docRef.delete()
+  runTransaction: (updateFunction) => {
+    const run = async () => {
+      const rollbackSnapshots = new Map();
+      const snapshotRef = (docRef) => {
+        const mapKey = `${docRef.collectionName}::${docRef.id}`;
+        if (rollbackSnapshots.has(mapKey)) return;
+        const colKey = `col:${docRef.collectionName}`;
+        const docsMap = memoryStore.get(colKey);
+        const existed = Boolean(docsMap && docsMap.has(docRef.id));
+        const copy = existed ? { ...docsMap.get(docRef.id) } : null;
+        rollbackSnapshots.set(mapKey, { colKey, docId: docRef.id, existed, copy });
+      };
+
+      const stagedOps = [];
+      const transaction = {
+        get: async (docRef) => docRef.get(),
+        set: (docRef, data, options) => {
+          snapshotRef(docRef);
+          stagedOps.push(() => docRef.set(data, options));
+        },
+        update: (docRef, data) => {
+          snapshotRef(docRef);
+          stagedOps.push(() => docRef.update(data));
+        },
+        delete: (docRef) => {
+          snapshotRef(docRef);
+          stagedOps.push(() => docRef.delete());
+        }
+      };
+
+      try {
+        const result = await updateFunction(transaction);
+        for (const op of stagedOps) {
+          await op();
+        }
+        return result;
+      } catch (err) {
+        // Restore any pre-staged snapshots if partial writes occurred
+        for (const snap of rollbackSnapshots.values()) {
+          if (snap.existed) {
+            if (!memoryStore.has(snap.colKey)) memoryStore.set(snap.colKey, new Map());
+            memoryStore.get(snap.colKey).set(snap.docId, snap.copy);
+          } else {
+            const m = memoryStore.get(snap.colKey);
+            if (m) m.delete(snap.docId);
+          }
+        }
+        throw err;
+      }
     };
-    return updateFunction(transaction);
+
+    const next = memoryTxTail.then(run, run);
+    memoryTxTail = next.catch(() => {});
+    return next;
   }
 };
 
@@ -779,10 +849,11 @@ function initFirebase() {
 initFirebase();
 
 const FieldValue = {
-  serverTimestamp: () => new Date(),
+  serverTimestamp: () => ({ _type: 'serverTimestamp' }),
   increment: (n) => ({ _type: 'increment', value: n }),
   arrayUnion: (...elements) => ({ _type: 'arrayUnion', elements }),
-  arrayRemove: (...elements) => ({ _type: 'arrayRemove', elements })
+  arrayRemove: (...elements) => ({ _type: 'arrayRemove', elements }),
+  delete: () => ({ _type: 'delete' })
 };
 
 const Timestamp = {

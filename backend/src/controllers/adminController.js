@@ -238,7 +238,7 @@ class AdminController {
   // Categories
   async listCategories(req, res, next) {
     try {
-      const categories = await categoryService.listCategories();
+      const categories = await categoryService.listCategories({ onlyPublished: false });
       return sendSuccess(res, categories);
     } catch (err) {
       next(err);

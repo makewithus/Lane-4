@@ -5,6 +5,7 @@ const { staffNotificationService } = require('./staffNotificationService');
 const { formatINR } = require('../utils/currency');
 const { authorizeOrderAccess } = require('../utils/orderSecurity');
 const { logger } = require('../utils/logger');
+const { escapeHtml } = require('../utils/htmlSafe');
 
 const DEFAULT_PAYMENT_SETTINGS = {
   enabled: true,
@@ -561,24 +562,25 @@ class PaymentService {
 
     const cleanUtr = rawStoredUtr.replace(/[^0-9]/g, '').trim();
 
-    // Atomic server-side duplicate UTR check and ledger locking across all orders
-    if (cleanUtr) {
-      // 1. Check existing verified payments
-      const existingVerifiedSnap = await db.collection('payments')
-        .where('upiReferenceNumber', '==', cleanUtr)
-        .where('status', '==', 'verified')
-        .get();
-      const conflict = existingVerifiedSnap.docs.find(d => d.id !== paymentId && d.data().orderId !== paymentData.orderId);
-      if (conflict) {
-        const conflictData = conflict.data();
-        const err = new Error(`Duplicate UTR: This UPI reference number (${cleanUtr}) has already been verified for order #${conflictData.orderNumber || conflictData.orderId}. Cannot approve duplicate.`);
-        err.statusCode = 409;
-        throw err;
+    const orderRef = db.collection('orders').doc(paymentData.orderId);
+    const now = new Date();
+    let orderData;
+    let wasAlreadyVerified = false;
+    const invUpdates = [];
+
+    // Single atomic transaction: check duplicate UTR & order eligibility, lock UTR ledger, update payment + order + reserved inventory
+    await db.runTransaction(async (transaction) => {
+      const freshPaymentDoc = await transaction.get(paymentRef);
+      if (!freshPaymentDoc.exists) throw new Error('Payment record not found.');
+      const freshPaymentData = freshPaymentDoc.data();
+      if (freshPaymentData.status === 'verified') {
+        wasAlreadyVerified = true;
+        return;
       }
 
-      // 2. Atomic lock in utrLedger collection
-      const utrRef = db.collection('utrLedger').doc(cleanUtr);
-      await db.runTransaction(async (transaction) => {
+      let utrRef = null;
+      if (cleanUtr) {
+        utrRef = db.collection('utrLedger').doc(cleanUtr);
         const utrDoc = await transaction.get(utrRef);
         if (utrDoc.exists) {
           const ledgerData = utrDoc.data();
@@ -588,24 +590,8 @@ class PaymentService {
             throw err;
           }
         }
-        transaction.set(utrRef, {
-          utr: cleanUtr,
-          orderId: paymentData.orderId,
-          orderNumber: paymentData.orderNumber || paymentData.orderId,
-          paymentId,
-          verifiedAt: new Date(),
-          verifiedByUid: adminUser.uid,
-          verifiedByName: adminUser.displayName || adminUser.email
-        });
-      });
-    }
+      }
 
-    const orderRef = db.collection('orders').doc(paymentData.orderId);
-    const now = new Date();
-    let orderData;
-
-    // Atomic transactional order validation & payment approval
-    await db.runTransaction(async (transaction) => {
       const orderDoc = await transaction.get(orderRef);
       if (!orderDoc.exists) throw new Error('Associated order record not found.');
       orderData = orderDoc.data();
@@ -625,14 +611,47 @@ class PaymentService {
         throw err;
       }
 
-      const freshPaymentDoc = await transaction.get(paymentRef);
-      if (!freshPaymentDoc.exists) throw new Error('Payment record not found.');
-      const freshPaymentData = freshPaymentDoc.data();
-      if (freshPaymentData.status === 'verified') {
-        return; // Already verified
+      // Read reserved inventory docs before performing writes
+      if (!orderData.stockDeducted && orderData.items && orderData.items.length > 0) {
+        const qtyBySku = new Map();
+        for (const item of orderData.items) {
+          if (item && item.sku) {
+            qtyBySku.set(item.sku, (qtyBySku.get(item.sku) || 0) + (parseInt(item.quantity, 10) || 1));
+          }
+        }
+        for (const [skuKey, qty] of qtyBySku.entries()) {
+          const invRef = db.collection('inventory').doc(skuKey);
+          const invDoc = await transaction.get(invRef);
+          if (invDoc.exists) {
+            const inv = invDoc.data();
+            invUpdates.push({
+              ref: invRef,
+              newReserved: Math.max(0, (inv.reservedQuantity || 0) - qty)
+            });
+          }
+        }
       }
 
-      // Update payment within transaction
+      // All reads complete — execute atomic writes
+      if (utrRef) {
+        transaction.set(utrRef, {
+          utr: cleanUtr,
+          orderId: paymentData.orderId,
+          orderNumber: paymentData.orderNumber || paymentData.orderId,
+          paymentId,
+          verifiedAt: now,
+          verifiedByUid: adminUser.uid,
+          verifiedByName: adminUser.displayName || adminUser.email
+        });
+      }
+
+      for (const invUp of invUpdates) {
+        transaction.update(invUp.ref, {
+          reservedQuantity: invUp.newReserved,
+          updatedAt: now
+        });
+      }
+
       transaction.update(paymentRef, {
         status: 'verified',
         verification: {
@@ -644,7 +663,6 @@ class PaymentService {
         updatedAt: now
       });
 
-      // Update order within transaction
       transaction.update(orderRef, {
         paymentStatus: 'verified',
         status: 'confirmed',
@@ -654,23 +672,20 @@ class PaymentService {
       });
     });
 
-    // Deduct physical inventory & product variants stock if not already deducted
+    if (wasAlreadyVerified) {
+      return {
+        paymentId,
+        status: 'verified',
+        orderStatus: 'confirmed',
+        alreadyVerified: true
+      };
+    }
+
+    // Deduct physical product variants stock if not already deducted
     if (!orderData.stockDeducted && orderData.items && orderData.items.length > 0) {
       for (const item of orderData.items) {
         try {
-          // 1. Update inventory collection document (fulfill reserved quantity)
-          const invRef = db.collection('inventory').doc(item.sku);
-          const invDoc = await invRef.get();
-          if (invDoc.exists) {
-            const inv = invDoc.data();
-            const newReserved = Math.max(0, (inv.reservedQuantity || 0) - item.quantity);
-            await invRef.update({
-              reservedQuantity: newReserved,
-              updatedAt: now
-            });
-          }
-
-          // 2. Update products collection document (variants + total stock)
+          // Update products collection document (variants + total stock)
           let pSnap = await db.collection('products').where('slug', '==', item.slug || item.productId).limit(1).get();
           if (pSnap.empty && item.productId) {
             const pDocDirect = await db.collection('products').doc(item.productId).get();
@@ -722,8 +737,8 @@ class PaymentService {
       html: wrapBrandedTemplate(
         'Payment Verified & Order Confirmed',
         `
-          <p>Hi ${orderData.shippingAddress ? orderData.shippingAddress.addressee : 'Swimmer'},</p>
-          <p>Great news! Your payment of <strong>${formatINR(paymentData.amountPaise)}</strong> for Order <strong>#${orderData.orderNumber || orderData.orderId}</strong> has been verified by our team.</p>
+          <p>Hi ${escapeHtml(orderData.shippingAddress ? orderData.shippingAddress.addressee : 'Swimmer')},</p>
+          <p>Great news! Your payment of <strong>${escapeHtml(formatINR(paymentData.amountPaise))}</strong> for Order <strong>#${escapeHtml(orderData.orderNumber || orderData.orderId)}</strong> has been verified by our team.</p>
           <p>Your items are now being prepared for dispatch at our Nagpur specialty store. We will send you courier tracking information as soon as your package ships.</p>
         `
       )
@@ -763,22 +778,24 @@ class PaymentService {
       updatedAt: now
     });
 
-    // Update order status so it reflects payment rejection and cannot proceed to shipping
-    await orderRef.update({
-      paymentStatus: 'rejected',
-      status: 'payment_rejected',
-      orderStatus: 'payment_rejected',
-      updatedAt: now
-    });
-
-    // Revert coupon redemption if applied so coupon usage limit is not wasted
+    // Revert coupon redemption once if applied so coupon usage limit is not wasted or double-reverted
     const couponCode = (orderData.coupon && orderData.coupon.code) || (orderData.pricing && orderData.pricing.couponCode);
-    if (couponCode) {
+    const shouldRevertCoupon = Boolean(couponCode && !orderData.couponReverted);
+    if (shouldRevertCoupon) {
       try {
         const couponService = require('./couponService');
         await couponService.revertCouponRedemption(couponCode, orderData.customerId, orderData.customerEmail);
       } catch (_) {}
     }
+
+    // Update order status so it reflects payment rejection and cannot proceed to shipping
+    await orderRef.update({
+      paymentStatus: 'rejected',
+      status: 'payment_rejected',
+      orderStatus: 'payment_rejected',
+      ...(shouldRevertCoupon ? { couponReverted: true } : {}),
+      updatedAt: now
+    });
 
     // Audit log
     await db.collection('adminActivityLogs').add({
@@ -803,9 +820,9 @@ class PaymentService {
       html: wrapBrandedTemplate(
         'Payment Verification Unsuccessful',
         `
-          <p>Hi ${orderData.shippingAddress ? orderData.shippingAddress.addressee : 'Swimmer'},</p>
-          <p>We reviewed your submitted payment proof for Order <strong>#${orderData.orderNumber || orderData.orderId}</strong>, but our team was unable to verify the transaction.</p>
-          <p><strong>Reason provided by staff:</strong> ${reasonText}</p>
+          <p>Hi ${escapeHtml(orderData.shippingAddress ? orderData.shippingAddress.addressee : 'Swimmer')},</p>
+          <p>We reviewed your submitted payment proof for Order <strong>#${escapeHtml(orderData.orderNumber || orderData.orderId)}</strong>, but our team was unable to verify the transaction.</p>
+          <p><strong>Reason provided by staff:</strong> ${escapeHtml(reasonText)}</p>
           <p>Please double check your bank/UPI transaction details and resubmit a clear screenshot and correct 12-digit UTR reference ID.</p>
         `
       )

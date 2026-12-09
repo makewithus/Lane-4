@@ -9,9 +9,9 @@ router.post(
   '/',
   optionalAuthenticate,
   [
-    body('orderId').notEmpty().withMessage('Order ID is required'),
-    body('reason').notEmpty().withMessage('Return reason is required'),
-    body('upiIdForRefund').notEmpty().withMessage('UPI ID for refund is required'),
+    body('orderId').isString().withMessage('Order ID must be a string').trim().notEmpty().withMessage('Order ID is required'),
+    body('reason').isString().withMessage('Return reason must be a string').trim().notEmpty().withMessage('Return reason is required'),
+    body('upiIdForRefund').isString().withMessage('UPI ID for refund must be a string').trim().notEmpty().withMessage('UPI ID for refund is required'),
     body('comments').optional({ nullable: true }).isString().isLength({ max: 2000 }).withMessage('Comments must be a string under 2000 characters')
   ],
   validateRequest,

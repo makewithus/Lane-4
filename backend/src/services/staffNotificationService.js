@@ -298,15 +298,15 @@ class StaffNotificationService {
 
     const subject = `[Action Required] New Order #${orderNumber} Placed (${amount})`;
     const html = wrapBrandedTemplate(
-      `New Order Placed — #${orderNumber}`,
+      `New Order Placed — #${escapeHtml(orderNumber)}`,
       `
         <p>A new customer order has been placed on the Lane4 storefront.</p>
         <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px;">
-          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold; width: 40%;">Order Number:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">#${orderNumber}</td></tr>
-          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Customer:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${customer}</td></tr>
-          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Items Count:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${itemCount}</td></tr>
-          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Total Amount:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${amount}</td></tr>
-          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Payment Method:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${method}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold; width: 40%;">Order Number:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">#${escapeHtml(orderNumber)}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Customer:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(customer)}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Items Count:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(itemCount)}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Total Amount:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(amount)}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Payment Method:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(method)}</td></tr>
         </table>
         <p>The order is awaiting customer UPI payment verification.</p>
       `
@@ -332,14 +332,14 @@ class StaffNotificationService {
         // Security: Mask UTR in email subject and log statements
         const subject = `[Action Required] Payment Proof Submitted for Order #${orderNumber} (UTR: ${masked})`;
         const html = wrapBrandedTemplate(
-          `Payment Verification Pending — Order #${orderNumber}`,
+          `Payment Verification Pending — Order #${escapeHtml(orderNumber)}`,
           `
             <p>A customer has uploaded UPI payment proof and reference number for manual admin verification.</p>
             <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px;">
-              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold; width: 40%;">Order Number:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">#${orderNumber}</td></tr>
-              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">UPI UTR / Reference:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-family: monospace; font-weight: bold; color: #0284c7;">${cleanUtr}</td></tr>
-              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Amount:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${amount}</td></tr>
-              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Customer Email:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${paymentData.customerEmail || 'N/A'}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold; width: 40%;">Order Number:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">#${escapeHtml(orderNumber)}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">UPI UTR / Reference:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-family: monospace; font-weight: bold; color: #0284c7;">${escapeHtml(cleanUtr)}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Amount:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(amount)}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Customer Email:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(paymentData.customerEmail || 'N/A')}</td></tr>
             </table>
             <p>Please log in to the Lane4 Admin Portal to inspect the screenshot and approve or reject the payment.</p>
           `
@@ -368,14 +368,14 @@ class StaffNotificationService {
 
     const subject = `[Action Required] Payment Proof Submitted for Order #${orderNumber} (UTR: ${masked})`;
     const html = wrapBrandedTemplate(
-      `Payment Verification Pending — Order #${orderNumber}`,
+      `Payment Verification Pending — Order #${escapeHtml(orderNumber)}`,
       `
         <p>A customer has uploaded UPI payment proof and reference number for manual admin verification.</p>
         <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px;">
-          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold; width: 40%;">Order Number:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">#${orderNumber}</td></tr>
-          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">UPI UTR / Reference:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-family: monospace; font-weight: bold; color: #0284c7;">${cleanUtr}</td></tr>
-          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Amount:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${amount}</td></tr>
-          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Customer Email:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${paymentData.customerEmail || 'N/A'}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold; width: 40%;">Order Number:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">#${escapeHtml(orderNumber)}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">UPI UTR / Reference:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-family: monospace; font-weight: bold; color: #0284c7;">${escapeHtml(cleanUtr)}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Amount:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(amount)}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Customer Email:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(paymentData.customerEmail || 'N/A')}</td></tr>
         </table>
         <p>Please log in to the Lane4 Admin Portal to inspect the screenshot and approve or reject the payment.</p>
       `
@@ -437,14 +437,14 @@ class StaffNotificationService {
 
     const subject = `[Action Required] New Return Request ${returnId} for Order #${orderNumber}`;
     const html = wrapBrandedTemplate(
-      `New Return Request — ${returnId}`,
+      `New Return Request — ${escapeHtml(returnId)}`,
       `
         <p>A customer has submitted a return/exchange request.</p>
         <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px;">
-          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold; width: 40%;">Return ID:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-family: monospace;">${returnId}</td></tr>
-          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Order Reference:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">#${orderNumber}</td></tr>
-          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Customer Email:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${customer}</td></tr>
-          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Reason:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${reason}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold; width: 40%;">Return ID:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-family: monospace;">${escapeHtml(returnId)}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Order Reference:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">#${escapeHtml(orderNumber)}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Customer Email:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(customer)}</td></tr>
+          <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Reason:</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(reason)}</td></tr>
         </table>
         <p>Please review the request details in the Admin Returns dashboard to authorize or decline.</p>
       `

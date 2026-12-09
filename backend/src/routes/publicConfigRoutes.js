@@ -29,11 +29,14 @@ router.get('/config/public', async (req, res, next) => {
 // Alias for public storefront config
 router.get('/public-config', async (req, res, next) => {
   try {
-    const storeSettings = await storeSettingsService.getStoreSettings();
+    const [storeSettings, paySettings] = await Promise.all([
+      storeSettingsService.getStoreSettings(),
+      paymentService.getPublicPaymentSettings()
+    ]);
     return sendSuccess(res, {
       storeName: storeSettings.storeName || 'The Lane4 Performance Store',
       city: storeSettings.city || 'Nagpur',
-      paymentSettings: { upiId: 'lane4swim@upi' },
+      paymentSettings: paySettings,
       store: storeSettings
     });
   } catch (err) {

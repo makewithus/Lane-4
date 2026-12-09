@@ -1,5 +1,6 @@
 const { getDb } = require('../config/firebaseAdmin');
 const { staffNotificationService } = require('./staffNotificationService');
+const { ADMIN_ROLES, ROLE_PERMISSIONS } = require('../constants/roles');
 
 class ReturnService {
   async submitReturn({ orderId, items, reason, comments = '', upiIdForRefund, orderAccessToken = '' }, customer = null) {
@@ -27,33 +28,35 @@ class ReturnService {
       throw err;
     }
 
-    const { ADMIN_ROLES } = require('../constants/roles');
     const isAdmin = customer && customer.role && ADMIN_ROLES.includes(customer.role);
 
     if (!isAdmin) {
-      // 1. Registered Customer Orders: strictly enforce customer.uid match
-      if (orderData.customerId) {
-        if (!customer || !customer.uid || customer.uid !== orderData.customerId) {
-          const err = new Error('Unauthorized return request: You can only request returns for your own registered orders.');
-          err.statusCode = 403;
-          throw err;
-        }
-      } else {
-        // 2. Guest Orders: require verified email or cryptographic orderAccessToken
-        const { verifyOrderAccessToken } = require('../utils/orderSecurity');
-        const tokenValid = verifyOrderAccessToken(actualOrderId, orderData.customerEmail, orderAccessToken);
-        const verifiedEmailMatches = Boolean(
-          customer &&
-          customer.email &&
-          customer.emailVerified === true &&
-          orderData.customerEmail &&
-          customer.email.toLowerCase().trim() === orderData.customerEmail.toLowerCase().trim()
-        );
+      const { verifyOrderAccessToken } = require('../utils/orderSecurity');
+      const tokenValid = verifyOrderAccessToken(actualOrderId, orderData.customerEmail, orderAccessToken);
 
-        if (!tokenValid && !verifiedEmailMatches) {
-          const err = new Error('Unauthorized return request: For guest orders, a verified email account or valid order verification token is required.');
-          err.statusCode = 403;
-          throw err;
+      if (!tokenValid) {
+        // 1. Registered Customer Orders: strictly enforce customer.uid match
+        if (orderData.customerId) {
+          if (!customer || !customer.uid || customer.uid !== orderData.customerId) {
+            const err = new Error('Unauthorized return request: You can only request returns for your own registered orders.');
+            err.statusCode = 403;
+            throw err;
+          }
+        } else {
+          // 2. Guest Orders: require verified email or cryptographic orderAccessToken
+          const verifiedEmailMatches = Boolean(
+            customer &&
+            customer.email &&
+            customer.emailVerified === true &&
+            orderData.customerEmail &&
+            customer.email.toLowerCase().trim() === orderData.customerEmail.toLowerCase().trim()
+          );
+
+          if (!verifiedEmailMatches) {
+            const err = new Error('Unauthorized return request: For guest orders, a verified email account or valid order verification token is required.');
+            err.statusCode = 403;
+            throw err;
+          }
         }
       }
     }
@@ -274,6 +277,20 @@ class ReturnService {
   }
 
   async updateReturnStatus(docId, { status, adminNotes, refundReference, restock = true, itemsReceived = false, inspectionStatus = null }, adminUser) {
+    if (status === 'refunded') {
+      const callerRole = (adminUser && adminUser.role) || 'order_manager';
+      const callerPerms = Array.isArray(adminUser && adminUser.permissions) && adminUser.permissions.length
+        ? adminUser.permissions
+        : (ROLE_PERMISSIONS[callerRole] || []);
+      const canIssueRefund = callerPerms.includes('orders:refund') || ['admin', 'super_admin'].includes(callerRole);
+      if (!canIssueRefund) {
+        const err = new Error('Access denied: Only Administrators with refund permission can issue return refunds.');
+        err.statusCode = 403;
+        err.code = 'INSUFFICIENT_PERMISSIONS';
+        throw err;
+      }
+    }
+
     const db = getDb();
     const docRef = db.collection('returns').doc(docId);
     const returnSnap = await docRef.get();
@@ -363,125 +380,91 @@ class ReturnService {
     const hasInspectionPassed = updates.inspectionStatus === 'passed' || returnData.inspectionStatus === 'passed' || isAccepted;
 
     const shouldRestock = isAccepted && hasPhysicalReceipt && hasInspectionPassed && !isRestockRestricted;
-    const alreadyRestocked = returnData.stockRestored === true || (orderData && (orderData.returnStockRestored === true || orderData.stockRestored === true));
+    let restockedEntries = [];
 
-    if (shouldRestock && !alreadyRestocked) {
-      const itemsToRestock = (Array.isArray(returnData.items) && returnData.items.length > 0)
-        ? returnData.items
-        : (orderData && Array.isArray(orderData.items) ? orderData.items : []);
+    const itemsToRestock = (Array.isArray(returnData.items) && returnData.items.length > 0)
+      ? returnData.items
+      : (orderData && Array.isArray(orderData.items) ? orderData.items : []);
 
-      for (const item of itemsToRestock) {
-        const sku = item.sku;
-        let qty = parseInt(item.quantity, 10);
-        if (!sku || !Number.isInteger(qty) || qty <= 0) continue;
-        if (orderData && Array.isArray(orderData.items)) {
-          const orderedForSku = orderData.items
-            .filter(o => o.sku === sku)
-            .reduce((sum, o) => sum + (parseInt(o.quantity, 10) || 1), 0);
-          if (orderedForSku > 0) {
-            qty = Math.min(qty, orderedForSku);
-          }
+    await db.runTransaction(async (transaction) => {
+      const freshReturnDoc = await transaction.get(docRef);
+      if (!freshReturnDoc.exists) throw new Error('Return request not found');
+      const freshReturnData = freshReturnDoc.data();
+
+      let freshOrderDoc = null;
+      let freshOrderData = orderData;
+      if (orderRef) {
+        freshOrderDoc = await transaction.get(orderRef);
+        if (freshOrderDoc.exists) {
+          freshOrderData = freshOrderDoc.data();
+        }
+      }
+
+      const alreadyRestockedTx = freshReturnData.stockRestored === true ||
+        (freshOrderData && (freshOrderData.returnStockRestored === true || freshOrderData.stockRestored === true));
+
+      const txInvRestocks = [];
+      if (shouldRestock && !alreadyRestockedTx) {
+        const sourceItems = (Array.isArray(freshReturnData.items) && freshReturnData.items.length > 0)
+          ? freshReturnData.items
+          : (freshOrderData && Array.isArray(freshOrderData.items) ? freshOrderData.items : itemsToRestock);
+
+        const qtyBySku = new Map();
+        const sampleBySku = new Map();
+        for (const item of sourceItems) {
+          const sku = item && item.sku;
+          let qty = parseInt(item && item.quantity, 10);
+          if (!sku || !Number.isInteger(qty) || qty <= 0) continue;
+          qtyBySku.set(sku, (qtyBySku.get(sku) || 0) + qty);
+          if (!sampleBySku.has(sku)) sampleBySku.set(sku, item);
         }
 
-        try {
-          // 1. Authoritative inventory document
+        for (const [sku, totalQty] of qtyBySku.entries()) {
+          let qty = totalQty;
+          if (freshOrderData && Array.isArray(freshOrderData.items)) {
+            const orderedForSku = freshOrderData.items
+              .filter(o => o.sku === sku)
+              .reduce((sum, o) => sum + (parseInt(o.quantity, 10) || 1), 0);
+            if (orderedForSku > 0) {
+              qty = Math.min(qty, orderedForSku);
+            }
+          }
           const invRef = db.collection('inventory').doc(sku);
-          const invDoc = await invRef.get();
-          if (invDoc.exists) {
-            const inv = invDoc.data();
-            const currentAvailable = typeof inv.availableQuantity === 'number' ? inv.availableQuantity : 0;
-            const newAvailable = currentAvailable + qty;
+          const invDoc = await transaction.get(invRef);
+          const item = sampleBySku.get(sku);
+          txInvRestocks.push({
+            sku,
+            qty,
+            item,
+            invRef,
+            invExists: invDoc.exists,
+            inv: invDoc.exists ? invDoc.data() : null
+          });
+        }
 
-            await invRef.update({
+        for (const entry of txInvRestocks) {
+          if (entry.invExists) {
+            const currentAvailable = typeof entry.inv.availableQuantity === 'number' ? entry.inv.availableQuantity : 0;
+            const newAvailable = currentAvailable + entry.qty;
+            transaction.update(entry.invRef, {
               availableQuantity: newAvailable,
               isOutOfStock: newAvailable <= 0,
               updatedAt: now
             });
-
-            // Append restocking ledger entry
-            await invRef.collection('ledger').add({
-              type: 'return_restock',
-              quantityChanged: qty,
-              previousQuantity: currentAvailable,
-              newBalance: newAvailable,
-              reservedQuantity: inv.reservedQuantity || 0,
-              returnId: returnData.returnId || docId,
-              orderId: returnData.orderId || (orderDoc && orderDoc.id) || '',
-              orderNumber: returnData.orderNumber || (orderData && orderData.orderNumber) || '',
-              reason: 'Return approved and restocked',
-              adjustedByUid: adminIdentity,
-              timestamp: now
-            });
+            entry.prevAvailable = currentAvailable;
+            entry.newAvailable = newAvailable;
           }
-
-          // 2. Synchronize physical stock to products collection (currentPhysical + qty)
-          let pDoc = null;
-          if (item.productId) {
-            const pSnap = await db.collection('products').doc(item.productId).get();
-            if (pSnap.exists) pDoc = pSnap;
-          }
-          if (!pDoc && item.slug) {
-            const pSnap = await db.collection('products').where('slug', '==', item.slug).limit(1).get();
-            if (!pSnap.empty) pDoc = pSnap.docs[0];
-          }
-          if (!pDoc) {
-            const allProductsSnap = await db.collection('products').get();
-            for (const d of allProductsSnap.docs) {
-              const pd = d.data();
-              if (pd.sku === sku || (Array.isArray(pd.variants) && pd.variants.some(v => v.sku === sku))) {
-                pDoc = d;
-                break;
-              }
-            }
-          }
-
-          if (pDoc) {
-            const pData = pDoc.data();
-            let matched = false;
-            let updatedVariants = [];
-            if (Array.isArray(pData.variants) && pData.variants.length > 0) {
-              updatedVariants = pData.variants.map(v => {
-                if (v.sku === sku || (item.variantId && v.variantId === item.variantId)) {
-                  matched = true;
-                  const currentVStock = typeof v.stockQuantity === 'number'
-                    ? v.stockQuantity
-                    : ((invDoc.exists && invDoc.data().availableQuantity) || 0);
-                  return { ...v, stockQuantity: currentVStock + qty };
-                }
-                return v;
-              });
-            }
-
-            const newTotalStock = matched
-              ? updatedVariants.reduce((sum, v) => sum + (v.stockQuantity || 0), 0)
-              : ((typeof pData.stockQuantity === 'number' ? pData.stockQuantity : 0) + qty);
-
-            const pUpdates = {
-              stockQuantity: newTotalStock,
-              updatedAt: now
-            };
-            if (matched) {
-              pUpdates.variants = updatedVariants;
-            } else if (Array.isArray(pData.variants) && pData.variants.length > 0) {
-              pUpdates.variants = pData.variants.map((v, i) => i === 0 ? { ...v, stockQuantity: newTotalStock } : v);
-            }
-            const targetProductRef = pDoc.ref || db.collection('products').doc(pDoc.id);
-            await targetProductRef.update(pUpdates);
-          }
-        } catch (restockErr) {
-          console.error(`Error restocking SKU ${sku} on return approval:`, restockErr);
         }
+
+        updates.stockRestored = true;
+        updates.stockRestoredAt = now;
+        restockedEntries = txInvRestocks;
       }
 
-      updates.stockRestored = true;
-      updates.stockRestoredAt = now;
-    }
+      transaction.update(docRef, updates);
 
-    await docRef.update(updates);
-
-    // Synchronize with associated order in orders collection
-    if (orderRef && orderDoc && orderDoc.exists) {
-      try {
+      if (orderRef && freshOrderDoc && freshOrderDoc.exists) {
+        orderData = freshOrderData;
         const orderUpdates = { updatedAt: now };
 
         if (updates.stockRestored) {
@@ -489,40 +472,76 @@ class ReturnService {
           orderUpdates.returnStockRestoredAt = now;
         }
 
+        const computeRefundAmountPaise = () => {
+          const fullPayable = (freshOrderData.pricing && freshOrderData.pricing.finalPayablePaise) || 0;
+          const origItems = Array.isArray(freshOrderData.items) ? freshOrderData.items : [];
+          const retItems = Array.isArray(freshReturnData.items) ? freshReturnData.items : [];
+          if (!origItems.length || !retItems.length) return fullPayable;
+
+          const itemLineTotal = (it) => {
+            const qty = Math.max(1, parseInt(it.quantity, 10) || 1);
+            if (typeof it.totalPricePaise === 'number' && it.quantity) {
+              return Math.round((it.totalPricePaise / Math.max(1, parseInt(it.quantity, 10) || 1)) * qty);
+            }
+            const unit = typeof it.unitPricePaise === 'number'
+              ? it.unitPricePaise
+              : (typeof it.pricePaise === 'number' ? it.pricePaise : 0);
+            return unit * qty;
+          };
+
+          const totalOrigUnits = origItems.reduce((sum, it) => sum + Math.max(1, parseInt(it.quantity, 10) || 1), 0);
+          const totalRetUnits = retItems.reduce((sum, it) => sum + Math.max(1, parseInt(it.quantity, 10) || 1), 0);
+          if (totalRetUnits >= totalOrigUnits) {
+            return fullPayable;
+          }
+
+          const origRawTotal = origItems.reduce((sum, it) => sum + itemLineTotal(it), 0);
+          const retRawTotal = retItems.reduce((sum, it) => sum + itemLineTotal(it), 0);
+          const couponDisc = (freshOrderData.pricing && freshOrderData.pricing.couponDiscountPaise) || 0;
+          const itemsNetPayable = Math.max(0, origRawTotal - couponDisc);
+          if (origRawTotal <= 0) return fullPayable;
+          return Math.min(fullPayable, Math.round((retRawTotal / origRawTotal) * itemsNetPayable));
+        };
+
         if (status === 'authorized') {
           orderUpdates.returnStatus = 'authorized';
         } else if (status === 'received') {
           orderUpdates.returnStatus = 'received';
           orderUpdates.financialStatus = 'returned_inspection_pending';
         } else if (status === 'accepted' || status === 'approved') {
+          const calcRefundPaise = computeRefundAmountPaise();
           orderUpdates.status = 'returned';
           orderUpdates.orderStatus = 'returned';
           orderUpdates.returnStatus = status;
           orderUpdates.refundStatus = 'pending_refund';
           orderUpdates.financialStatus = 'returned_refund_pending';
           orderUpdates.refundDetails = {
-            refundId: returnData.returnId,
-            originalAmountPaise: (orderData.pricing && orderData.pricing.finalPayablePaise) || 0,
-            refundAmountPaise: (orderData.pricing && orderData.pricing.finalPayablePaise) || 0,
+            refundId: freshReturnData.returnId,
+            originalAmountPaise: (freshOrderData.pricing && freshOrderData.pricing.finalPayablePaise) || 0,
+            refundAmountPaise: calcRefundPaise,
             status: 'pending_refund',
             initiatedAt: now,
             initiatedBy: adminIdentity,
-            customerUpiId: returnData.customerUpiId || '',
-            reason: returnData.reason || 'Return approved'
+            customerUpiId: freshReturnData.customerUpiId || '',
+            reason: freshReturnData.reason || 'Return approved'
           };
         } else if (status === 'refunded') {
+          const calcRefundPaise = (freshOrderData.refundDetails && typeof freshOrderData.refundDetails.refundAmountPaise === 'number')
+            ? freshOrderData.refundDetails.refundAmountPaise
+            : computeRefundAmountPaise();
           orderUpdates.status = 'refunded';
           orderUpdates.orderStatus = 'refunded';
           orderUpdates.returnStatus = 'refunded';
           orderUpdates.refundStatus = 'refunded';
           orderUpdates.financialStatus = 'refunded';
           orderUpdates.refundDetails = {
-            ...(orderData.refundDetails || {}),
-            refundId: returnData.returnId,
+            ...(freshOrderData.refundDetails || {}),
+            refundId: freshReturnData.returnId,
             refundReference: refundReference || adminNotes || 'UPI-REFUND',
             refundMethod: 'UPI',
-            upiId: returnData.customerUpiId || '',
-            amountPaise: (orderData.pricing && orderData.pricing.finalPayablePaise) || 0,
+            upiId: freshReturnData.customerUpiId || '',
+            amountPaise: calcRefundPaise,
+            refundAmountPaise: calcRefundPaise,
             status: 'refunded',
             completedAt: now,
             completedBy: adminIdentity,
@@ -533,9 +552,85 @@ class ReturnService {
           orderUpdates.returnRequested = false;
         }
 
-        await orderRef.update(orderUpdates);
-      } catch (err) {
-        console.error('Error syncing return update to order:', err);
+        transaction.update(orderRef, orderUpdates);
+      }
+    });
+
+    // Post-transaction ledger & catalog physical stock sync (exactly once per atomic restock)
+    for (const entry of restockedEntries) {
+      const { sku, qty, item, invRef, invExists, inv, prevAvailable, newAvailable } = entry;
+      try {
+        if (invExists) {
+          await invRef.collection('ledger').add({
+            type: 'return_restock',
+            quantityChanged: qty,
+            previousQuantity: prevAvailable,
+            newBalance: newAvailable,
+            reservedQuantity: inv.reservedQuantity || 0,
+            returnId: returnData.returnId || docId,
+            orderId: returnData.orderId || (orderDoc && orderDoc.id) || '',
+            orderNumber: returnData.orderNumber || (orderData && orderData.orderNumber) || '',
+            reason: 'Return approved and restocked',
+            adjustedByUid: adminIdentity,
+            timestamp: now
+          });
+        }
+
+        let pDoc = null;
+        if (item.productId) {
+          const pSnap = await db.collection('products').doc(item.productId).get();
+          if (pSnap.exists) pDoc = pSnap;
+        }
+        if (!pDoc && item.slug) {
+          const pSnap = await db.collection('products').where('slug', '==', item.slug).limit(1).get();
+          if (!pSnap.empty) pDoc = pSnap.docs[0];
+        }
+        if (!pDoc) {
+          const allProductsSnap = await db.collection('products').get();
+          for (const d of allProductsSnap.docs) {
+            const pd = d.data();
+            if (pd.sku === sku || (Array.isArray(pd.variants) && pd.variants.some(v => v.sku === sku))) {
+              pDoc = d;
+              break;
+            }
+          }
+        }
+
+        if (pDoc) {
+          const pData = pDoc.data();
+          let matched = false;
+          let updatedVariants = [];
+          if (Array.isArray(pData.variants) && pData.variants.length > 0) {
+            updatedVariants = pData.variants.map(v => {
+              if (v.sku === sku || (item.variantId && v.variantId === item.variantId)) {
+                matched = true;
+                const currentVStock = typeof v.stockQuantity === 'number'
+                  ? v.stockQuantity
+                  : ((inv && inv.availableQuantity) || 0);
+                return { ...v, stockQuantity: currentVStock + qty };
+              }
+              return v;
+            });
+          }
+
+          const newTotalStock = matched
+            ? updatedVariants.reduce((sum, v) => sum + (v.stockQuantity || 0), 0)
+            : ((typeof pData.stockQuantity === 'number' ? pData.stockQuantity : 0) + qty);
+
+          const pUpdates = {
+            stockQuantity: newTotalStock,
+            updatedAt: now
+          };
+          if (matched) {
+            pUpdates.variants = updatedVariants;
+          } else if (Array.isArray(pData.variants) && pData.variants.length > 0) {
+            pUpdates.variants = pData.variants.map((v, i) => i === 0 ? { ...v, stockQuantity: newTotalStock } : v);
+          }
+          const targetProductRef = pDoc.ref || db.collection('products').doc(pDoc.id);
+          await targetProductRef.update(pUpdates);
+        }
+      } catch (restockErr) {
+        console.error(`Error syncing product stock for SKU ${sku} on return approval:`, restockErr);
       }
     }
 
@@ -560,7 +655,7 @@ class ReturnService {
           createdAt: now
         });
       }
-    } catch (_) {}
+    } catch (_) { }
 
     // Admin Activity Log
     if (adminUser) {
@@ -582,7 +677,7 @@ class ReturnService {
           },
           timestamp: now
         });
-      } catch (_) {}
+      } catch (_) { }
     }
 
     return { docId, ...updates, orderId };

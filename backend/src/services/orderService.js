@@ -7,8 +7,9 @@ const { formatINR } = require('../utils/currency');
 const { sendMail, wrapBrandedTemplate } = require('../config/email');
 const { staffNotificationService } = require('./staffNotificationService');
 const { logger } = require('../utils/logger');
-const { generateOrderAccessToken } = require('../utils/orderSecurity');
+const { generateOrderAccessToken, verifyOrderAccessToken } = require('../utils/orderSecurity');
 const { escapeHtml, sanitizeHttpUrl } = require('../utils/htmlSafe');
+const { ROLE_PERMISSIONS, ADMIN_ROLES } = require('../constants/roles');
 
 function toMillis(d) {
   if (!d) return 0;
@@ -267,6 +268,13 @@ class OrderService {
       guestId: data.guestId
     });
 
+    if (data.couponCode && String(data.couponCode).trim() && quote.coupon && quote.coupon.isValid === false) {
+      const err = new Error(quote.coupon.error || 'Applied coupon code is invalid or no longer active.');
+      err.statusCode = 400;
+      err.code = 'COUPON_INVALID';
+      throw err;
+    }
+
     const orderRef = db.collection('orders').doc();
     const orderId = orderRef.id;
     const orderNumber = await this._generateSequentialOrderNumber(db);
@@ -298,10 +306,16 @@ class OrderService {
       }
     }
 
-    // Transaction to reserve inventory and persist immutable order snapshot
+    // Transaction to reserve inventory, validate/record coupon redemption, and persist immutable order snapshot
     // CRITICAL: Firestore transactions strictly require ALL reads before ANY writes
-    const reservedInventoryItems = [];
+    let reservedInventoryItems = [];
+    const cleanCouponCode = quote.pricing.couponCode ? String(quote.pricing.couponCode).toUpperCase().trim() : null;
+    const redemptionDocId = cleanCouponCode
+      ? couponService.buildRedemptionDocId(cleanCouponCode, customerId, customerEmail.toLowerCase().trim())
+      : null;
+
     await db.runTransaction(async (transaction) => {
+      reservedInventoryItems = [];
       // 1. Read and validate all inventory records first (aggregated by SKU)
       const inventoryUpdates = [];
       for (const agg of skuAggregates.values()) {
@@ -342,9 +356,67 @@ class OrderService {
         });
       }
 
-      // 2. Execute all inventory writes after reads are complete
+      // 1b. Read & atomically validate coupon limits inside same transaction
+      let couponRef = null;
+      let couponTxData = null;
+      let redemptionRef = null;
+      let prevCustomerCount = 0;
+      if (cleanCouponCode) {
+        couponRef = db.collection('coupons').doc(cleanCouponCode);
+        const couponDoc = await transaction.get(couponRef);
+        redemptionRef = redemptionDocId ? db.collection('couponRedemptions').doc(redemptionDocId) : null;
+        const redemptionDoc = redemptionRef ? await transaction.get(redemptionRef) : null;
+
+        if (!couponDoc.exists) {
+          const err = new Error(`Coupon "${cleanCouponCode}" is no longer available.`);
+          err.statusCode = 400;
+          err.code = 'COUPON_INVALID';
+          throw err;
+        }
+        couponTxData = couponDoc.data();
+        const hasTotalLimit = couponTxData.totalUsageLimit !== undefined && couponTxData.totalUsageLimit !== null;
+        if (couponTxData.isActive === false || (hasTotalLimit && (couponTxData.usedCount || 0) >= couponTxData.totalUsageLimit)) {
+          const err = new Error(`Coupon "${cleanCouponCode}" is no longer active (all redemptions used).`);
+          err.statusCode = 400;
+          err.code = 'COUPON_LIMIT_REACHED';
+          throw err;
+        }
+        if (couponTxData.perCustomerLimit && couponTxData.perCustomerLimit > 0 && redemptionDoc && redemptionDoc.exists) {
+          prevCustomerCount = redemptionDoc.data().usedCount || 0;
+          if (prevCustomerCount >= couponTxData.perCustomerLimit) {
+            const err = new Error(`Coupon "${cleanCouponCode}" per-customer usage limit has been reached.`);
+            err.statusCode = 400;
+            err.code = 'COUPON_CUSTOMER_LIMIT_REACHED';
+            throw err;
+          }
+        } else if (redemptionDoc && redemptionDoc.exists) {
+          prevCustomerCount = redemptionDoc.data().usedCount || 0;
+        }
+      }
+
+      // 2. Execute all writes after reads are complete
       for (const { ref, update } of inventoryUpdates) {
         transaction.update(ref, update);
+      }
+
+      if (couponRef && couponTxData) {
+        const nextUsed = (couponTxData.usedCount || 0) + 1;
+        const hasTotalLimit = couponTxData.totalUsageLimit !== undefined && couponTxData.totalUsageLimit !== null;
+        const isExhausted = Boolean(hasTotalLimit && nextUsed >= couponTxData.totalUsageLimit);
+        transaction.update(couponRef, {
+          usedCount: nextUsed,
+          ...(isExhausted ? { isActive: false, deactivatedReason: 'redemptions_exhausted' } : {}),
+          updatedAt: now
+        });
+        if (redemptionRef) {
+          transaction.set(redemptionRef, {
+            couponCode: cleanCouponCode,
+            customerId: customerId || null,
+            customerEmail: customerEmail.toLowerCase().trim(),
+            usedCount: prevCustomerCount + 1,
+            updatedAt: now
+          }, { merge: true });
+        }
       }
 
       // 3. Write Order Record
@@ -380,15 +452,6 @@ class OrderService {
 
       transaction.set(orderRef, orderDocument);
     });
-
-    // Record coupon redemption if applicable
-    if (quote.pricing.couponCode) {
-      await couponService.recordCouponRedemption(
-        quote.pricing.couponCode,
-        customerId,
-        customerEmail.toLowerCase().trim()
-      );
-    }
 
     // Clear cart immediately unless frontend defers clearing until payment proof succeeds
     if (data.deferCartClear !== true) {
@@ -702,15 +765,44 @@ class OrderService {
       throw err;
     }
 
+    const callerRole = (adminUser && adminUser.role) || 'order_manager';
+    const callerPerms = Array.isArray(adminUser && adminUser.permissions) && adminUser.permissions.length
+      ? adminUser.permissions
+      : (ROLE_PERMISSIONS[callerRole] || []);
+    const canVerifyPayment = callerPerms.includes('payments:verify') || ['admin', 'super_admin'].includes(callerRole);
+
+    if (!canVerifyPayment) {
+      if (newStatus === 'payment_rejected') {
+        const err = new Error('Access denied: Only Administrators with payment verification permission can reject payments.');
+        err.statusCode = 403;
+        err.code = 'INSUFFICIENT_PERMISSIONS';
+        throw err;
+      }
+      if (['confirmed', 'processing', 'shipped', 'out_for_delivery', 'delivered'].includes(newStatus) && orderData.paymentStatus !== 'verified') {
+        const err = new Error(`Access denied: Payments must be verified by an Administrator before marking order as "${newStatus}".`);
+        err.statusCode = 403;
+        err.code = 'INSUFFICIENT_PERMISSIONS';
+        throw err;
+      }
+    }
+
     const orderUpdates = {
       status: newStatus,
       orderStatus: newStatus,
       updatedAt: now
     };
 
-    if (['confirmed', 'processing', 'shipped', 'out_for_delivery', 'delivered'].includes(newStatus)) {
+    const isConfirmTransition = ['confirmed', 'processing', 'shipped', 'out_for_delivery', 'delivered'].includes(newStatus);
+    const shouldDeductConfirmStock = isConfirmTransition && !orderData.stockDeducted;
+    const shouldCancelRestock = newStatus === 'cancelled' && currentStatus !== 'cancelled';
+    const shouldReturnRestock = newStatus === 'returned' && currentStatus !== 'returned' && !orderData.returnStockRestored && !orderData.stockRestored;
+
+    if (isConfirmTransition) {
       if (orderData.paymentStatus !== 'verified') {
         orderUpdates.paymentStatus = 'verified';
+      }
+      if (shouldDeductConfirmStock) {
+        orderUpdates.stockDeducted = true;
       }
       try {
         const pSnap = await db.collection('payments').where('orderId', '==', orderDoc.id).get();
@@ -764,7 +856,7 @@ class OrderService {
     }
 
     // If order is cancelled, restore stock across inventory and product catalogs
-    if (newStatus === 'cancelled' && currentStatus !== 'cancelled') {
+    if (shouldCancelRestock) {
       orderUpdates.cancelledAt = now;
       orderUpdates.cancelledBy = adminUser.email || adminUser.uid;
 
@@ -782,62 +874,9 @@ class OrderService {
           reason: 'Order cancelled by administrator'
         };
       }
-
-      // Revert coupon redemption usage count
-      const couponCode = (orderData.coupon && orderData.coupon.code) || (orderData.pricing && orderData.pricing.couponCode);
-      if (couponCode) {
-        try {
-          await couponService.revertCouponRedemption(couponCode, orderData.customerId, orderData.customerEmail);
-        } catch (_) {}
-      }
-
-      for (const item of orderData.items || []) {
-        try {
-          // 1. Restore inventory collection
-          const invRef = db.collection('inventory').doc(item.sku);
-          const invDoc = await invRef.get();
-          if (invDoc.exists) {
-            const inv = invDoc.data();
-            await invRef.update({
-              availableQuantity: (inv.availableQuantity || 0) + item.quantity,
-              reservedQuantity: Math.max(0, (inv.reservedQuantity || 0) - item.quantity),
-              isOutOfStock: false,
-              updatedAt: now
-            });
-          }
-
-          // 2. Restore products collection variants & total stock if physical stock was deducted
-          if (orderData.stockDeducted) {
-            let pSnap = await db.collection('products').where('slug', '==', item.slug || item.productId).limit(1).get();
-            if (pSnap.empty && item.productId) {
-              const pDocDirect = await db.collection('products').doc(item.productId).get();
-              if (pDocDirect.exists) pSnap = { empty: false, docs: [pDocDirect] };
-            }
-            if (!pSnap.empty) {
-              const pDoc = pSnap.docs[0];
-              const pData = pDoc.data();
-              const variants = (pData.variants || []).map(v => {
-                if (v.sku === item.sku || v.variantId === item.variantId) {
-                  return { ...v, stockQuantity: (v.stockQuantity || 0) + item.quantity };
-                }
-                return v;
-              });
-              const totalStock = variants.length > 0
-                ? variants.reduce((s, v) => s + (v.stockQuantity || 0), 0)
-                : (pData.stockQuantity || 0) + item.quantity;
-              await pDoc.ref.update({
-                variants,
-                stockQuantity: totalStock,
-                updatedAt: now
-              });
-            }
-          }
-        } catch (_) {}
-      }
     }
 
-    // If order is returned, restore stock and update inspection status (restores stock exactly once)
-    if (newStatus === 'returned' && currentStatus !== 'returned' && !orderData.returnStockRestored && !orderData.stockRestored) {
+    if (shouldReturnRestock) {
       orderUpdates.returnedAt = now;
       orderUpdates.returnedBy = adminUser.email || adminUser.uid;
       if (!orderUpdates.financialStatus) {
@@ -845,24 +884,67 @@ class OrderService {
       }
       orderUpdates.returnStockRestored = true;
       orderUpdates.returnStockRestoredAt = now;
+    }
 
-      for (const item of orderData.items || []) {
-        try {
-          const invRef = db.collection('inventory').doc(item.sku);
-          const invDoc = await invRef.get();
+    // Aggregate SKUs once for atomic inventory & order update transaction
+    const invQtyBySku = new Map();
+    for (const item of orderData.items || []) {
+      if (item && item.sku) {
+        invQtyBySku.set(item.sku, (invQtyBySku.get(item.sku) || 0) + (parseInt(item.quantity, 10) || 1));
+      }
+    }
+
+    let revertCouponOnThisTransition = false;
+    const couponCodeToRevert = (orderData.coupon && orderData.coupon.code) || (orderData.pricing && orderData.pricing.couponCode);
+    const ledgerAdditions = [];
+
+    await db.runTransaction(async (transaction) => {
+      const freshOrderDoc = await transaction.get(orderRef);
+      if (!freshOrderDoc.exists) throw new Error('Order not found');
+      const freshOrd = freshOrderDoc.data();
+
+      const invReads = [];
+      if (invQtyBySku.size > 0 && (shouldDeductConfirmStock || shouldCancelRestock || shouldReturnRestock)) {
+        for (const [sku, qty] of invQtyBySku.entries()) {
+          const invRef = db.collection('inventory').doc(sku);
+          const invDoc = await transaction.get(invRef);
           if (invDoc.exists) {
-            const inv = invDoc.data();
-            const currentAvailable = typeof inv.availableQuantity === 'number' ? inv.availableQuantity : 0;
-            const newAvailable = currentAvailable + item.quantity;
-            await invRef.update({
-              availableQuantity: newAvailable,
-              isOutOfStock: newAvailable <= 0,
-              updatedAt: now
-            });
+            invReads.push({ sku, qty, invRef, inv: invDoc.data() });
+          }
+        }
+      }
 
-            await invRef.collection('ledger').add({
+      if (couponCodeToRevert && !freshOrd.couponReverted && (newStatus === 'cancelled' || newStatus === 'payment_rejected')) {
+        revertCouponOnThisTransition = true;
+        orderUpdates.couponReverted = true;
+      }
+
+      for (const { sku, qty, invRef, inv } of invReads) {
+        if (shouldDeductConfirmStock && !freshOrd.stockDeducted) {
+          transaction.update(invRef, {
+            reservedQuantity: Math.max(0, (inv.reservedQuantity || 0) - qty),
+            updatedAt: now
+          });
+        } else if (shouldCancelRestock && (freshOrd.status || 'pending_payment') !== 'cancelled') {
+          transaction.update(invRef, {
+            availableQuantity: (inv.availableQuantity || 0) + qty,
+            reservedQuantity: Math.max(0, (inv.reservedQuantity || 0) - qty),
+            isOutOfStock: false,
+            updatedAt: now
+          });
+        } else if (shouldReturnRestock && !freshOrd.returnStockRestored && !freshOrd.stockRestored) {
+          const currentAvailable = typeof inv.availableQuantity === 'number' ? inv.availableQuantity : 0;
+          const newAvailable = currentAvailable + qty;
+          transaction.update(invRef, {
+            availableQuantity: newAvailable,
+            isOutOfStock: newAvailable <= 0,
+            updatedAt: now
+          });
+          ledgerAdditions.push({
+            invRef,
+            entry: {
               type: 'return_restock',
-              quantityChanged: item.quantity,
+              quantityChanged: qty,
               previousQuantity: currentAvailable,
               newBalance: newAvailable,
               reservedQuantity: inv.reservedQuantity || 0,
@@ -871,9 +953,30 @@ class OrderService {
               reason: 'Order status changed to returned',
               adjustedByUid: adminUser.email || adminUser.uid,
               timestamp: now
-            });
-          }
+            }
+          });
+        }
+      }
 
+      transaction.update(orderRef, orderUpdates);
+    });
+
+    for (const { invRef, entry } of ledgerAdditions) {
+      try {
+        await invRef.collection('ledger').add(entry);
+      } catch (_) {}
+    }
+
+    if (revertCouponOnThisTransition) {
+      try {
+        await couponService.revertCouponRedemption(couponCodeToRevert, orderData.customerId, orderData.customerEmail);
+      } catch (_) {}
+    }
+
+    // Sync products collection variants & total stock post-transaction
+    if (shouldDeductConfirmStock || (shouldCancelRestock && orderData.stockDeducted) || shouldReturnRestock) {
+      for (const item of orderData.items || []) {
+        try {
           let pSnap = await db.collection('products').where('slug', '==', item.slug || item.productId).limit(1).get();
           if (pSnap.empty && item.productId) {
             const pDocDirect = await db.collection('products').doc(item.productId).get();
@@ -882,15 +985,16 @@ class OrderService {
           if (!pSnap.empty) {
             const pDoc = pSnap.docs[0];
             const pData = pDoc.data();
+            const delta = shouldDeductConfirmStock ? -item.quantity : item.quantity;
             const variants = (pData.variants || []).map(v => {
               if (v.sku === item.sku || v.variantId === item.variantId) {
-                return { ...v, stockQuantity: (v.stockQuantity || 0) + item.quantity };
+                return { ...v, stockQuantity: Math.max(0, (v.stockQuantity || 0) + delta) };
               }
               return v;
             });
             const totalStock = variants.length > 0
               ? variants.reduce((s, v) => s + (v.stockQuantity || 0), 0)
-              : (pData.stockQuantity || 0) + item.quantity;
+              : Math.max(0, (pData.stockQuantity || 0) + delta);
             await pDoc.ref.update({
               variants,
               stockQuantity: totalStock,
@@ -922,14 +1026,17 @@ class OrderService {
             createdAt: now,
             updatedAt: now
           });
+          await orderRef.update({
+            returnRequested: true,
+            returnId,
+            returnStatus: 'received'
+          });
           orderUpdates.returnRequested = true;
           orderUpdates.returnId = returnId;
           orderUpdates.returnStatus = 'received';
         }
       } catch (_) {}
     }
-
-    await orderRef.update(orderUpdates);
 
     // Audit log
     await db.collection('adminActivityLogs').add({
@@ -1083,6 +1190,12 @@ class OrderService {
     if (orderData.refundStatus === 'refunded') {
       return { orderId, status: orderData.status, refundStatus: 'refunded', alreadyRefunded: true };
     }
+    if (orderData.paymentStatus !== 'verified') {
+      const err = new Error('Cannot issue refund: order payment has not been verified.');
+      err.statusCode = 400;
+      err.code = 'UNPAID_ORDER_REFUND';
+      throw err;
+    }
 
     const cleanRef = (refundReference || '').trim();
     if (!cleanRef || cleanRef.length < 3) {
@@ -1167,42 +1280,50 @@ class OrderService {
     }
 
     // Ownership check
-    const { ADMIN_ROLES } = require('../constants/roles');
     const isAdmin = customer && customer.role && ADMIN_ROLES.includes(customer.role);
 
     if (!isAdmin) {
-      if (orderData.customerId) {
-        if (!customer || !customer.uid || customer.uid !== orderData.customerId) {
-          const err = new Error('UNAUTHORIZED: You can only cancel your own orders.');
-          err.statusCode = 403;
-          err.code = 'FORBIDDEN';
-          throw err;
-        }
-      } else {
-        // Guest order: verify orderAccessToken or verified email match
-        const { verifyOrderAccessToken } = require('../utils/orderSecurity');
-        const tokenValid = verifyOrderAccessToken(actualOrderId, orderData.customerEmail, orderAccessToken);
-        const verifiedEmailMatches = Boolean(
-          customer &&
-          customer.email &&
-          customer.emailVerified === true &&
-          orderData.customerEmail &&
-          customer.email.toLowerCase().trim() === orderData.customerEmail.toLowerCase().trim()
-        );
+      const tokenValid = verifyOrderAccessToken(actualOrderId, orderData.customerEmail, orderAccessToken);
+      if (!tokenValid) {
+        if (orderData.customerId) {
+          if (!customer || !customer.uid || customer.uid !== orderData.customerId) {
+            const err = new Error('UNAUTHORIZED: You can only cancel your own orders.');
+            err.statusCode = 403;
+            err.code = 'FORBIDDEN';
+            throw err;
+          }
+        } else {
+          // Guest order: verify orderAccessToken or verified email match
+          const verifiedEmailMatches = Boolean(
+            customer &&
+            customer.email &&
+            customer.emailVerified === true &&
+            orderData.customerEmail &&
+            customer.email.toLowerCase().trim() === orderData.customerEmail.toLowerCase().trim()
+          );
 
-        if (!tokenValid && !verifiedEmailMatches) {
-          const err = new Error('UNAUTHORIZED: Invalid verification credential for guest order cancellation.');
-          err.statusCode = 403;
-          err.code = 'FORBIDDEN';
-          throw err;
+          if (!verifiedEmailMatches) {
+            const err = new Error('UNAUTHORIZED: Invalid verification credential for guest order cancellation.');
+            err.statusCode = 403;
+            err.code = 'FORBIDDEN';
+            throw err;
+          }
         }
       }
     }
 
-    // Check cancellation eligibility & transition state atomically within transaction
+    // Check cancellation eligibility & transition state atomically within transaction (including inventory restoration)
     const now = new Date();
     const orderDocRef = db.collection('orders').doc(actualOrderId);
     let orderUpdates;
+    let shouldRevertCoupon = false;
+    const cancelInvQtyBySku = new Map();
+    for (const item of orderData.items || []) {
+      if (item && item.sku) {
+        cancelInvQtyBySku.set(item.sku, (cancelInvQtyBySku.get(item.sku) || 0) + (parseInt(item.quantity, 10) || 1));
+      }
+    }
+    const couponCode = (orderData.coupon && orderData.coupon.code) || (orderData.pricing && orderData.pricing.couponCode);
 
     await db.runTransaction(async (transaction) => {
       const freshOrderDoc = await transaction.get(orderDocRef);
@@ -1237,12 +1358,24 @@ class OrderService {
         throw err;
       }
 
+      const invReads = [];
+      for (const [sku, qty] of cancelInvQtyBySku.entries()) {
+        const invRef = db.collection('inventory').doc(sku);
+        const invDoc = await transaction.get(invRef);
+        if (invDoc.exists) {
+          invReads.push({ invRef, qty, inv: invDoc.data() });
+        }
+      }
+
+      shouldRevertCoupon = Boolean(couponCode && !freshOrderData.couponReverted);
+
       orderUpdates = {
         status: 'cancelled',
         orderStatus: 'cancelled',
         cancelledAt: now,
         cancelledBy: customer ? customer.uid : 'guest_customer',
         cancellationReason: (reason || 'Cancelled by customer').trim(),
+        ...(shouldRevertCoupon ? { couponReverted: true } : {}),
         updatedAt: now
       };
 
@@ -1260,36 +1393,29 @@ class OrderService {
         };
       }
 
+      for (const { invRef, qty, inv } of invReads) {
+        transaction.update(invRef, {
+          availableQuantity: (inv.availableQuantity || 0) + qty,
+          reservedQuantity: Math.max(0, (inv.reservedQuantity || 0) - qty),
+          isOutOfStock: false,
+          updatedAt: now
+        });
+      }
+
       transaction.update(orderDocRef, orderUpdates);
     });
 
-    // Revert coupon if applied
-    const couponCode = (orderData.coupon && orderData.coupon.code) || (orderData.pricing && orderData.pricing.couponCode);
-    if (couponCode) {
+    // Revert coupon once if applied and not previously reverted (e.g. from payment rejection)
+    if (shouldRevertCoupon) {
       try {
-        const couponService = require('./couponService');
         await couponService.revertCouponRedemption(couponCode, orderData.customerId, orderData.customerEmail);
       } catch (_) {}
     }
 
-    // Inventory restoration (Restores stock exactly once)
-    for (const item of orderData.items || []) {
-      try {
-        // 1. Inventory collection
-        const invRef = db.collection('inventory').doc(item.sku);
-        const invDoc = await invRef.get();
-        if (invDoc.exists) {
-          const inv = invDoc.data();
-          await invRef.update({
-            availableQuantity: (inv.availableQuantity || 0) + item.quantity,
-            reservedQuantity: Math.max(0, (inv.reservedQuantity || 0) - item.quantity),
-            isOutOfStock: false,
-            updatedAt: now
-          });
-        }
-
-        // 2. Product variants if physical stock was deducted
-        if (orderData.stockDeducted) {
+    // Restore product variants if physical stock was deducted
+    if (orderData.stockDeducted) {
+      for (const item of orderData.items || []) {
+        try {
           let pSnap = await db.collection('products').where('slug', '==', item.slug || item.productId).limit(1).get();
           if (pSnap.empty && item.productId) {
             const pDocDirect = await db.collection('products').doc(item.productId).get();
@@ -1313,8 +1439,8 @@ class OrderService {
               updatedAt: now
             });
           }
-        }
-      } catch (_) {}
+        } catch (_) {}
+      }
     }
 
     // Send customer email notification
@@ -1323,10 +1449,10 @@ class OrderService {
       subject: `Order #${orderData.orderNumber || actualOrderId} Cancelled`,
       templateName: 'order_cancelled',
       html: wrapBrandedTemplate(
-        `Order #${orderData.orderNumber || actualOrderId} Cancelled`,
+        `Order #${escapeHtml(orderData.orderNumber || actualOrderId)} Cancelled`,
         `
-          <p>Hi ${orderData.shippingAddress ? orderData.shippingAddress.addressee : 'Customer'},</p>
-          <p>Your order #${orderData.orderNumber || actualOrderId} has been successfully cancelled as requested.</p>
+          <p>Hi ${escapeHtml(orderData.shippingAddress ? orderData.shippingAddress.addressee : 'Customer')},</p>
+          <p>Your order #${escapeHtml(orderData.orderNumber || actualOrderId)} has been successfully cancelled as requested.</p>
           ${orderData.paymentStatus === 'verified' ? '<p><strong>Refund Notice:</strong> Since your payment was received, our finance team has initiated your refund. You will receive the credit to your source payment method within 3-5 business days.</p>' : ''}
           <p>If you have any questions or wish to place a new order, please visit us at lane4swim.in.</p>
         `

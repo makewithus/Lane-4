@@ -528,8 +528,7 @@ class ProductService {
       products = products.filter(p =>
         p.isPublished === true &&
         p.description && p.description.trim().length >= 10 &&
-        p.sku !== 'L4-TEST' &&
-        !(p.name && p.name.toLowerCase().includes('test'))
+        p.sku !== 'L4-TEST'
       );
     }
 
@@ -722,12 +721,16 @@ class ProductService {
     };
   }
 
-  async _syncProductInventory(db, product) {
+  async _syncProductInventory(db, product, options = {}) {
     if (!db || !product || !product.id) return;
+    const { cleanupOrphans = false } = options;
     const variants = Array.isArray(product.variants) ? product.variants : [];
+    const activeSkus = new Set();
+
     if (variants.length > 0) {
       for (const v of variants) {
         if (!v || !v.sku) continue;
+        activeSkus.add(v.sku);
         const invRef = db.collection('inventory').doc(v.sku);
         let reservedQuantity = 0;
         try {
@@ -751,7 +754,15 @@ class ProductService {
         }, { merge: true });
       }
     } else if (product.sku) {
+      activeSkus.add(product.sku);
       const invRef = db.collection('inventory').doc(product.sku);
+      let reservedQuantity = 0;
+      try {
+        const existing = await invRef.get();
+        if (existing.exists && typeof existing.data().reservedQuantity === 'number') {
+          reservedQuantity = existing.data().reservedQuantity;
+        }
+      } catch (_) {}
       const avail = Math.max(0, parseInt(product.stockQuantity, 10) || 0);
       await invRef.set({
         sku: product.sku,
@@ -760,11 +771,24 @@ class ProductService {
         productName: product.name,
         variantLabel: 'Standard',
         availableQuantity: avail,
-        reservedQuantity: 0,
+        reservedQuantity,
         lowStockThreshold: product.lowStockThreshold || 5,
         isOutOfStock: avail <= 0,
         updatedAt: new Date()
       }, { merge: true });
+    }
+
+    if (cleanupOrphans && activeSkus.size > 0) {
+      try {
+        const prevSnap = await db.collection('inventory').where('productId', '==', product.id).get();
+        for (const docSnap of prevSnap.docs) {
+          const d = docSnap.data() || {};
+          const skuKey = d.sku || docSnap.id;
+          if (skuKey && !activeSkus.has(skuKey)) {
+            await docSnap.ref.delete();
+          }
+        }
+      } catch (_) {}
     }
   }
 
@@ -777,7 +801,7 @@ class ProductService {
     const parsedSalePaise = data.salePricePaise || (data.salePrice ? rupeesToPaise(data.salePrice) : null);
     const salePricePaise = (parsedSalePaise && parsedSalePaise > 0 && parsedSalePaise <= regularPricePaise) ? parsedSalePaise : null;
     const effectivePricePaise = regularPricePaise;
-    const resolvedSku = String(data.sku || '').trim() || `L4-PROD-${Date.now().toString().slice(-4)}`;
+    const resolvedSku = String(data.sku || '').trim() || `L4-PROD-${productId.slice(-6).toUpperCase()}`;
 
     // Basic sanity validation
     if (!data.name || data.name.trim().length < 3) {
@@ -982,12 +1006,14 @@ class ProductService {
       updates.stockQuantity = normalized.totalStock;
       variantsChanged = true;
     } else if (existingData.variants && existingData.variants.length > 0) {
+      const priceEdited = data.regularPrice !== undefined || data.regularPricePaise !== undefined || data.price !== undefined || data.pricePaise !== undefined;
+      const saleEdited = data.salePrice !== undefined || data.salePricePaise !== undefined;
       const hasSingleStockEdit = data.stockQuantity !== undefined && existingData.variants.length === 1;
       const singleQty = hasSingleStockEdit ? Math.max(0, parseInt(data.stockQuantity, 10) || 0) : null;
       updates.variants = existingData.variants.map((v, idx) => ({
         ...v,
-        pricePaise: resolvedRegular,
-        salePricePaise: resolvedSale || null,
+        ...(priceEdited ? { pricePaise: resolvedRegular } : {}),
+        ...(saleEdited ? { salePricePaise: resolvedSale || null } : {}),
         ...(hasSingleStockEdit && idx === 0 ? { stockQuantity: singleQty } : {})
       }));
       if (hasSingleStockEdit) {
@@ -996,7 +1022,7 @@ class ProductService {
       }
     }
 
-    if (updates.description !== undefined && updates.description.trim().length < 10) {
+    if (updates.description !== undefined && (typeof updates.description !== 'string' || updates.description.trim().length < 10)) {
       const err = new Error('A detailed product description (at least 10 characters) is required.');
       err.statusCode = 400;
       throw err;
@@ -1056,7 +1082,7 @@ class ProductService {
     const updated = await docRef.get();
     const updatedData = updated.data();
     if (variantsChanged || data.stockQuantity !== undefined || data.name !== undefined) {
-      await this._syncProductInventory(db, updatedData);
+      await this._syncProductInventory(db, updatedData, { cleanupOrphans: variantsChanged });
     }
     generateProductHtmlPage(updatedData);
     return this._hydrateSingleProductStock(db, updatedData);
@@ -1070,6 +1096,7 @@ class ProductService {
       throw new Error('Product not found');
     }
 
+    const productData = doc.data() || {};
     // Soft delete to protect historical order relationships
     await docRef.update({
       isDeleted: true,
@@ -1077,6 +1104,24 @@ class ProductService {
       deletedAt: new Date(),
       updatedAt: new Date()
     });
+
+    // Clean up associated SKU inventory documents so archived items disappear from stock tables/alerts/exports
+    try {
+      const skusToDelete = new Set();
+      if (productData.sku) skusToDelete.add(productData.sku);
+      if (Array.isArray(productData.variants)) {
+        productData.variants.forEach(v => {
+          if (v && v.sku) skusToDelete.add(v.sku);
+        });
+      }
+      const invByProd = await db.collection('inventory').where('productId', '==', id).get();
+      for (const invDoc of invByProd.docs) {
+        await invDoc.ref.delete();
+      }
+      for (const sku of skusToDelete) {
+        await db.collection('inventory').doc(sku).delete();
+      }
+    } catch (_) {}
 
     return { id, isDeleted: true };
   }
