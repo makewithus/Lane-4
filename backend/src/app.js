@@ -197,6 +197,71 @@ const handleWfGraphql = (req, res) => {
 app.use(['/.wf_graphql', '/lane4/.wf_graphql'], handleWfGraphql);
 app.all(['/graphql', '/api/v1/sites/*/apollo'], handleWfGraphql);
 
+// Safe path decoder & static upload serving across all environments (with strict payment-proof auth guards)
+const frontendRoot = path.resolve(__dirname, '../../');
+const uploadsRoot = path.resolve(frontendRoot, 'uploads');
+const { authenticate } = require('./middleware/authenticate');
+const { requireAdmin } = require('./middleware/requireAdmin');
+
+function decodeAndNormalizePath(rawPath) {
+  let decoded = String(rawPath || '');
+  for (let i = 0; i < 2; i++) {
+    const next = decodeURIComponent(decoded);
+    if (next === decoded) break;
+    decoded = next;
+  }
+  if (decoded.includes('\0') || decoded.includes('\\')) {
+    return null;
+  }
+  const normalized = path.posix.normalize(decoded);
+  if (normalized.includes('..')) {
+    return null;
+  }
+  return normalized.toLowerCase();
+}
+
+const staticOpts = {
+  extensions: ['html', 'htm'],
+  etag: true,
+  lastModified: true,
+  setHeaders: (res, filePath) => {
+    if (/\.(css|js)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    } else if (/\.(png|jpg|jpeg|gif|svg|webp|woff2?|ico|ttf|eot)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+    } else if (/\.(html|htm)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    }
+  }
+};
+
+// Payment proof screenshots under /uploads/payments and /uploads/payment_proofs strictly require authenticated Admin staff
+app.use('/uploads/payments', authenticate, requireAdmin, express.static(path.join(uploadsRoot, 'payments'), staticOpts));
+app.use('/uploads/payment_proofs', authenticate, requireAdmin, express.static(path.join(uploadsRoot, 'payment_proofs'), staticOpts));
+app.use('/uploads', (req, res, next) => {
+  let decodedRel;
+  try {
+    decodedRel = decodeAndNormalizePath('/' + String(req.path || '').replace(/^\/+/, ''));
+  } catch (_) {
+    return res.status(404).end();
+  }
+  if (!decodedRel || /(\/\.env|\.md$|\.yaml$|\.yml$|\.log$|\.bak$|\.tmp$|\.pem$|\.rules$)/i.test(decodedRel)) {
+    return res.status(404).end();
+  }
+  if (
+    decodedRel === '/payments' ||
+    decodedRel.startsWith('/payments/') ||
+    decodedRel === '/payment_proofs' ||
+    decodedRel.startsWith('/payment_proofs/')
+  ) {
+    return authenticate(req, res, (authErr) => {
+      if (authErr) return next(authErr);
+      return requireAdmin(req, res, next);
+    });
+  }
+  return next();
+}, express.static(uploadsRoot, staticOpts));
+
 // In production, backend strictly operates as a dedicated API server
 if (config.env === 'production' && process.env.SERVE_FRONTEND !== 'true') {
   app.get('/', (req, res) => {
@@ -210,29 +275,6 @@ if (config.env === 'production' && process.env.SERVE_FRONTEND !== 'true') {
     });
   });
 } else {
-  // Static file serving for local development only with strict path & upload access guards
-  const frontendRoot = path.resolve(__dirname, '../../');
-  const uploadsRoot = path.resolve(frontendRoot, 'uploads');
-  const { authenticate } = require('./middleware/authenticate');
-  const { requireAdmin } = require('./middleware/requireAdmin');
-
-  function decodeAndNormalizePath(rawPath) {
-    let decoded = String(rawPath || '');
-    for (let i = 0; i < 2; i++) {
-      const next = decodeURIComponent(decoded);
-      if (next === decoded) break;
-      decoded = next;
-    }
-    if (decoded.includes('\0') || decoded.includes('\\')) {
-      return null;
-    }
-    const normalized = path.posix.normalize(decoded);
-    if (normalized.includes('..')) {
-      return null;
-    }
-    return normalized.toLowerCase();
-  }
-
   // Block accidental exposure of backend source, tests, deployment manifests, and config files
   app.use((req, res, next) => {
     let normalized;
@@ -279,48 +321,6 @@ if (config.env === 'production' && process.env.SERVE_FRONTEND !== 'true') {
     }
     return next();
   });
-
-  const staticOpts = {
-    extensions: ['html', 'htm'],
-    etag: true,
-    lastModified: true,
-    setHeaders: (res, filePath) => {
-      if (/\.(css|js)$/i.test(filePath)) {
-        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      } else if (/\.(png|jpg|jpeg|gif|svg|webp|woff2?|ico|ttf|eot)$/i.test(filePath)) {
-        res.setHeader('Cache-Control', 'public, max-age=3600');
-      } else if (/\.(html|htm)$/i.test(filePath)) {
-        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      }
-    }
-  };
-
-  // Payment proof screenshots under /uploads/payments and /uploads/payment_proofs strictly require authenticated Admin staff
-  app.use('/uploads/payments', authenticate, requireAdmin, express.static(path.join(uploadsRoot, 'payments'), staticOpts));
-  app.use('/uploads/payment_proofs', authenticate, requireAdmin, express.static(path.join(uploadsRoot, 'payment_proofs'), staticOpts));
-  app.use('/uploads', (req, res, next) => {
-    let decodedRel;
-    try {
-      decodedRel = decodeAndNormalizePath('/' + String(req.path || '').replace(/^\/+/, ''));
-    } catch (_) {
-      return res.status(404).end();
-    }
-    if (!decodedRel) {
-      return res.status(404).end();
-    }
-    if (
-      decodedRel === '/payments' ||
-      decodedRel.startsWith('/payments/') ||
-      decodedRel === '/payment_proofs' ||
-      decodedRel.startsWith('/payment_proofs/')
-    ) {
-      return authenticate(req, res, (authErr) => {
-        if (authErr) return next(authErr);
-        return requireAdmin(req, res, next);
-      });
-    }
-    return next();
-  }, express.static(uploadsRoot, staticOpts));
 
   app.use(express.static(frontendRoot, staticOpts));
 

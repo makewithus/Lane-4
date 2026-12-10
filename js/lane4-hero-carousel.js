@@ -32,6 +32,7 @@
     const counterEl = document.getElementById('lane4-hc-counter');
     const saleTextEl = document.getElementById('lane4-hc-sale-ticker-text');
     if (!slides.length) return;
+    root.classList.toggle('is-single-slide', slides.length <= 1);
 
     let current = 0;
     let timerId = null;
@@ -175,6 +176,8 @@
           const p = bySlug.get(slug);
           if (!p) return;
 
+          const isCustomEl = (el, attr) => Boolean(el && el.getAttribute(attr) === '1');
+
           // Keep Slide 2 combo summary formatted cleanly across both combo products
           if (slug === 'surge-orbit-cap-velocity-mirror-combo') {
             const clearCombo = bySlug.get('surge-orbit-cap-velocity-clear-combo');
@@ -185,9 +188,18 @@
             const priceEl = slide.querySelector('[data-price]');
             const mrpEl = slide.querySelector('[data-mrp]');
             const saveEl = slide.querySelector('[data-save-label]');
-            if (priceEl && minPaise > 0) priceEl.textContent = `From ${formatInrShort(minPaise)}`;
-            if (mrpEl && clearCombo && clearCombo.regularPricePaise) mrpEl.textContent = formatInrShort(clearCombo.regularPricePaise);
-            if (saveEl && savePaise > 0) saveEl.textContent = `Bundle & Save ${formatInrShort(savePaise)}`;
+            if (priceEl && !isCustomEl(priceEl, 'data-custom-price') && minPaise > 0) {
+              priceEl.textContent = `From ${formatInrShort(minPaise)}`;
+              priceEl.style.display = '';
+            }
+            if (mrpEl && !isCustomEl(mrpEl, 'data-custom-mrp') && clearCombo && clearCombo.regularPricePaise) {
+              mrpEl.textContent = formatInrShort(clearCombo.regularPricePaise);
+              mrpEl.style.display = '';
+            }
+            if (saveEl && !isCustomEl(saveEl, 'data-custom-save') && savePaise > 0) {
+              saveEl.textContent = `Bundle & Save ${formatInrShort(savePaise)}`;
+              saveEl.style.display = '';
+            }
             return;
           }
 
@@ -199,10 +211,11 @@
           const badgeEl = slide.querySelector('[data-badge]');
           const saveEl = slide.querySelector('[data-save-label]');
 
-          if (priceEl && salePaise > 0) {
+          if (priceEl && !isCustomEl(priceEl, 'data-custom-price') && salePaise > 0) {
             priceEl.textContent = formatInrShort(salePaise);
+            priceEl.style.display = '';
           }
-          if (mrpEl) {
+          if (mrpEl && !isCustomEl(mrpEl, 'data-custom-mrp')) {
             if (hasDiscount) {
               mrpEl.textContent = formatInrShort(regPaise);
               mrpEl.style.display = '';
@@ -213,9 +226,13 @@
           if (hasDiscount) {
             const pct = Math.round(((regPaise - salePaise) / regPaise) * 100);
             const save = formatInrShort(regPaise - salePaise);
-            if (badgeEl) badgeEl.textContent = `LAUNCH OFFER · ${pct}% OFF`;
-            if (saveEl && slug !== 'mirror-racing-goggles') {
+            if (badgeEl && !isCustomEl(badgeEl, 'data-custom-badge') && !badgeEl.textContent.trim()) {
+              badgeEl.textContent = `LAUNCH OFFER · ${pct}% OFF`;
+              badgeEl.style.display = '';
+            }
+            if (saveEl && !isCustomEl(saveEl, 'data-custom-save') && slug !== 'mirror-racing-goggles') {
               saveEl.textContent = `Save ${save} · Limited Launch Price`;
+              saveEl.style.display = '';
             }
           }
         });

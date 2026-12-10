@@ -33,18 +33,27 @@ const DEFAULT_SHOWCASE = {
       imageUrl: '6424266ea05809dff501d86e/lane4-mVXZfwNkZ68-640x960.jpg'
     }
   ],
+  heroBar: {
+    pillText: 'LANE4 SALE',
+    ctaText: 'Shop Sale',
+    ctaHref: 'shop.html'
+  },
   heroSlides: [
     {
       badge: 'SURGE LAUNCH SALE · UP TO 34% OFF',
       title: 'Own your lane.\nSwim with Lane4!',
       subtitle: 'Made by swimmers, for swimmers. Competition-tested SURGE goggles, Orbit Dome caps & launch bundles with tracked PAN India delivery.',
       imageUrl: '6424266ea05809dff501d86e/lane4-E9PJO_vL3E8-1600.jpg',
+      priceText: '',
+      mrpText: '',
+      saveLabel: '',
       primaryText: 'Shop Launch Offers',
       primaryHref: 'shop.html',
       secondaryText: 'Exclusive Combos · Save ₹419',
       secondaryHref: 'category/detail.html?slug=combos',
       productSlug: '',
       ticker: 'SURGE Launch Offers — Up to 34% OFF on Racing Goggles & Orbit Dome Caps  •  Save ₹419 on Exclusive Combos',
+      imageFocus: 'center',
       alignRight: false
     },
     {
@@ -52,12 +61,16 @@ const DEFAULT_SHOWCASE = {
       title: 'Cap + Goggle\nRace Day Bundles',
       subtitle: 'Pair the SURGE Orbit Dome Racing Cap with Velocity Mirror (₹4,499) or Velocity Clear (₹4,299) goggles and save ₹419 off launch prices.',
       imageUrl: '6424266ea05809dff501d86e/lane4-surge-cap-worn-1400.jpg',
+      priceText: 'From ₹4,299',
+      mrpText: '₹4,718',
+      saveLabel: 'Bundle & Save ₹419',
       primaryText: 'Shop All Combos',
       primaryHref: 'category/detail.html?slug=combos',
       secondaryText: 'Mirror Combo',
       secondaryHref: 'product/detail.html?slug=surge-orbit-cap-velocity-mirror-combo',
       productSlug: 'surge-orbit-cap-velocity-mirror-combo',
       ticker: 'EXCLUSIVE COMBO OFFERS — Cap + Mirror Goggle ₹4,499 & Cap + Clear Goggle ₹4,299 (Save ₹419)',
+      imageFocus: 'right',
       alignRight: true
     },
     {
@@ -65,12 +78,16 @@ const DEFAULT_SHOWCASE = {
       title: 'Surge Velocity\nMirror Goggle',
       subtitle: 'Anti-fog UV rainbow mirror lenses engineered to cut outdoor glare, locked in by dual split silicone straps in Black or White.',
       imageUrl: '6424266ea05809dff501d86e/lane4-nhbWwR_0oYY-1600.jpg',
+      priceText: '₹1,949',
+      mrpText: '₹2,949',
+      saveLabel: 'Save ₹1,000 · Limited Launch Price',
       primaryText: 'Shop Velocity Mirror',
       primaryHref: 'product/detail.html?slug=surge-velocity-mirror-racing-goggle',
       secondaryText: 'All Racing Goggles',
       secondaryHref: 'category/detail.html?slug=goggles',
       productSlug: 'surge-velocity-mirror-racing-goggle',
       ticker: 'Surge Velocity Mirror Racing Goggle — ₹1,949 (MRP ₹2,949 · 34% OFF)  •  Black & White Strap Editions',
+      imageFocus: 'right',
       alignRight: true
     },
     {
@@ -78,12 +95,16 @@ const DEFAULT_SHOWCASE = {
       title: 'Surge Velocity\nClear Goggle',
       subtitle: 'Crystal-clear ice-blue optical lenses paired with signature white SURGE split straps for razor-sharp wall vision in indoor pools.',
       imageUrl: '6424266ea05809dff501d86e/lane4-W2oKzevjPwA-1920.jpg',
+      priceText: '₹1,749',
+      mrpText: '₹2,649',
+      saveLabel: 'Save ₹900 · Limited Launch Price',
       primaryText: 'Shop Velocity Clear',
       primaryHref: 'product/detail.html?slug=surge-velocity-clear-racing-goggle',
       secondaryText: 'Combo With Cap · ₹4,299',
       secondaryHref: 'product/detail.html?slug=surge-orbit-cap-velocity-clear-combo',
       productSlug: 'surge-velocity-clear-racing-goggle',
       ticker: 'Surge Velocity Clear Racing Goggle — ₹1,749 (MRP ₹2,649 · 34% OFF)  •  Built for Indoor & Dawn Sets',
+      imageFocus: 'center',
       alignRight: false
     },
     {
@@ -91,12 +112,16 @@ const DEFAULT_SHOWCASE = {
       title: 'SURGE Orbit Dome\nRacing Cap',
       subtitle: 'Sculpted wrinkle-free dome silhouette, concentric Orbit contours, and an anti-slip inner lining built for high-speed race days.',
       imageUrl: '6424266ea05809dff501d86e/lane4-surge-cap-poolside-1536.jpg',
+      priceText: '₹2,969',
+      mrpText: '₹3,899',
+      saveLabel: 'Save ₹930 · Anti-Slip Silicone',
       primaryText: 'Shop Orbit Dome Cap',
       primaryHref: 'product/detail.html?slug=surge-orbit-dome-racing-cap',
       secondaryText: 'Browse Racing Caps',
       secondaryHref: 'category/detail.html?slug=racing-caps',
       productSlug: 'surge-orbit-dome-racing-cap',
       ticker: 'SURGE Orbit Dome Racing Cap — ₹2,969 (MRP ₹3,899 · 24% OFF)  •  Sculpted Hydrodynamic Silicone Dome',
+      imageFocus: 'center',
       alignRight: false
     },
     {
@@ -104,12 +129,16 @@ const DEFAULT_SHOWCASE = {
       title: 'Race Ready.\nShipped PAN India.',
       subtitle: 'Classic Mirror Racing Goggles (₹1,399) and competition swim gear dispatched directly from Nagpur with express delivery across India.',
       imageUrl: '6424266ea05809dff501d86e/lane4-poJg8y3Bgfc-1600.jpg',
+      priceText: '₹1,399',
+      mrpText: '₹1,799',
+      saveLabel: 'Save ₹400 · Everyday Bestseller',
       primaryText: 'Explore Full Store',
       primaryHref: 'shop.html',
       secondaryText: 'View Mirror Goggles',
       secondaryHref: 'product/detail.html?slug=mirror-racing-goggles',
       productSlug: 'mirror-racing-goggles',
       ticker: 'Mirror Racing Goggles — ₹1,399 (MRP ₹1,799 · 22% OFF)  •  Free PAN India Express Shipping on Orders ₹1,999+',
+      imageFocus: 'center',
       alignRight: false
     }
   ],
@@ -147,7 +176,13 @@ function sanitizeSafeUrl(value, fallback = '') {
   const raw = String(value === undefined || value === null ? '' : value).trim();
   if (!raw) return fallback;
   const lower = raw.toLowerCase();
-  if (lower.startsWith('javascript:') || lower.startsWith('data:') || lower.startsWith('vbscript:')) {
+  if (lower.startsWith('data:')) {
+    if (/^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/=\s]+$/i.test(raw)) {
+      return raw;
+    }
+    return fallback;
+  }
+  if (lower.startsWith('javascript:') || lower.startsWith('vbscript:')) {
     return fallback;
   }
   return raw;
@@ -162,28 +197,43 @@ function normalizeHeroSlidesList(list, fallback) {
   const cleaned = list
     .filter(item => item && typeof item === 'object')
     .map((item, idx) => {
-      const def = DEFAULT_SHOWCASE.heroSlides[idx] || DEFAULT_SHOWCASE.heroSlides[0];
-      const title = String(item.title ?? '').trim() || def.title;
-      const imageUrl = sanitizeSafeUrl(item.imageUrl, def.imageUrl);
-      const primaryText = String(item.primaryText ?? '').trim() || def.primaryText;
-      const primaryHref = sanitizeSafeUrl(item.primaryHref, 'shop.html');
+      const def = DEFAULT_SHOWCASE.heroSlides[idx] || null;
+      const rawImg = item.imageUrl === undefined
+        ? (def ? def.imageUrl : '')
+        : String(item.imageUrl ?? '').trim();
+      const imageUrl = sanitizeSafeUrl(rawImg, item.imageUrl === undefined && def ? def.imageUrl : '');
+      const title = item.title === undefined
+        ? (def ? def.title : '')
+        : String(item.title ?? '').trim();
+      const primaryText = item.primaryText === undefined
+        ? (def ? def.primaryText : '')
+        : String(item.primaryText ?? '').trim();
+      const primaryHref = primaryText ? sanitizeSafeUrl(item.primaryHref, 'shop.html') : '';
       const secondaryText = String(item.secondaryText ?? '').trim();
       const secondaryHref = secondaryText ? sanitizeSafeUrl(item.secondaryHref, 'shop.html') : '';
+      const rawFocus = String(item.imageFocus || '').trim().toLowerCase();
+      const imageFocus = ['right', 'upper', 'center'].includes(rawFocus)
+        ? rawFocus
+        : (item.alignRight ? 'right' : (item.imageFocus === undefined && def ? def.imageFocus : 'center'));
       return {
-        badge: String(item.badge ?? '').trim(),
+        badge: item.badge === undefined ? (def ? def.badge : '') : String(item.badge ?? '').trim(),
         title,
-        subtitle: String(item.subtitle ?? '').trim(),
+        subtitle: item.subtitle === undefined ? (def ? def.subtitle : '') : String(item.subtitle ?? '').trim(),
         imageUrl,
+        priceText: item.priceText === undefined ? (def ? (def.priceText || '') : '') : String(item.priceText ?? '').trim(),
+        mrpText: item.mrpText === undefined ? (def ? (def.mrpText || '') : '') : String(item.mrpText ?? '').trim(),
+        saveLabel: item.saveLabel === undefined ? (def ? (def.saveLabel || '') : '') : String(item.saveLabel ?? '').trim(),
         primaryText,
         primaryHref,
         secondaryText,
         secondaryHref,
         productSlug: toSlugSafe(item.productSlug),
         ticker: String(item.ticker ?? '').trim(),
-        alignRight: Boolean(item.alignRight)
+        imageFocus,
+        alignRight: imageFocus === 'right'
       };
     })
-    .filter(s => s.title && s.imageUrl);
+    .filter(s => Boolean(s.imageUrl));
   return cleaned.length ? cleaned : fallback;
 }
 
@@ -272,10 +322,14 @@ function mergeShowcase(existingShowcase, incomingShowcase) {
   const baseBrands = normalizeBrandsList(cur.brands, DEFAULT_SHOWCASE.brands) || DEFAULT_SHOWCASE.brands;
   const brands = normalizeBrandsList(inc.brands, baseBrands) || baseBrands;
 
+  const heroBar = mergeObj(DEFAULT_SHOWCASE.heroBar, cur.heroBar, inc.heroBar, ['ctaHref'], []);
+  heroBar.ctaHref = heroBar.ctaText ? sanitizeSafeUrl(heroBar.ctaHref, 'shop.html') : '';
+
   return {
     spotlight: mergeObj(DEFAULT_SHOWCASE.spotlight, cur.spotlight, inc.spotlight, ['imageUrl', 'ctaHref'], ['title', 'ctaText', 'ctaHref', 'imageUrl']),
     story: mergeObj(DEFAULT_SHOWCASE.story, cur.story, inc.story, ['imageUrl', 'ctaHref'], ['label', 'headline', 'ctaText', 'ctaHref', 'imageUrl']),
     founders,
+    heroBar,
     heroSlides,
     categoryCards,
     brands

@@ -6,7 +6,18 @@
   if (window.__LANE4_NAV_INITIALIZED__) return;
   window.__LANE4_NAV_INITIALIZED__ = true;
 
-  let BRANDS = [
+  const INITIAL_CACHED_SHOWCASE = (window.LANE4 && typeof window.LANE4.getCachedShowcase === 'function' && window.LANE4.getCachedShowcase())
+    || (window.__LANE4_HEAD_CONFIG_JSON__ && window.__LANE4_HEAD_CONFIG_JSON__.data && window.__LANE4_HEAD_CONFIG_JSON__.data.store && window.__LANE4_HEAD_CONFIG_JSON__.data.store.showcase)
+    || null;
+  let BRANDS = (INITIAL_CACHED_SHOWCASE && Array.isArray(INITIAL_CACHED_SHOWCASE.brands) && INITIAL_CACHED_SHOWCASE.brands.length)
+    ? INITIAL_CACHED_SHOWCASE.brands.map(b => ({
+        slug: b.slug,
+        name: b.name,
+        keyword: b.keyword || b.name.toLowerCase(),
+        stocked: Boolean(b.stocked),
+        logo: b.logo || '6424266ea05809dff501d86e/lane4-logo.png'
+      }))
+    : [
     { slug: 'surge', name: 'SURGE', keyword: 'surge', stocked: true, logo: '6424266ea05809dff501d86e/brands/surge.png' },
     { slug: 'arena', name: 'Arena', keyword: 'arena', stocked: false, logo: '6424266ea05809dff501d86e/brands/arena.png' },
     { slug: 'speedo', name: 'Speedo', keyword: 'speedo', stocked: false, logo: '6424266ea05809dff501d86e/brands/speedo.png' },

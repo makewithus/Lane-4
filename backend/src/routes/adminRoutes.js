@@ -37,7 +37,7 @@ router.get('/products', requirePermission('products:read', 'inventory:read'), ad
 router.post('/products', requirePermission('products:write'), createProductValidator, validateRequest, adminController.createProduct);
 router.patch('/products/:id', requirePermission('products:write'), adminController.updateProduct);
 router.delete('/products/:id', requirePermission('products:delete'), adminController.deleteProduct);
-router.post('/uploads/image', requirePermission('products:write'), upload.single('image'), adminController.uploadProductImage);
+router.post('/uploads/image', requirePermission('products:write', 'settings:write'), upload.single('image'), adminController.uploadProductImage);
 
 // Categories
 router.get('/categories', requirePermission('categories:read', 'categories:write', 'products:read'), adminController.listCategories);

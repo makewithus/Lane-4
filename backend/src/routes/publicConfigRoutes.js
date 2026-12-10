@@ -8,6 +8,7 @@ const { sendSuccess } = require('../utils/response');
 // Return safe public config for frontend (Firebase Web SDK, public endpoints)
 router.get('/config/public', async (req, res, next) => {
   try {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     const storeSettings = await storeSettingsService.getStoreSettings();
     return sendSuccess(res, {
       firebase: {

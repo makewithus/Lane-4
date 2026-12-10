@@ -1263,6 +1263,19 @@ a.footer-link,
   transform: scale(1.06);
 }
 
+.lane4-hero-carousel.is-single-slide .lane4-hc-controls,
+.lane4-hero-carousel.is-single-slide .lane4-hc-dots {
+  display: none;
+}
+
+html.l4-showcase-pending #lane4-hero-carousel,
+html.l4-showcase-pending .home-category,
+html.l4-showcase-pending .home-product,
+html.l4-showcase-pending .home-about,
+html.l4-showcase-pending .about-team {
+  opacity: 0 !important;
+}
+
 /* Bottom Dedicated Sale Strip */
 .lane4-hc-sale-bar {
   position: relative;

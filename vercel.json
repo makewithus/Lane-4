@@ -9,6 +9,7 @@
     { "source": "/health", "destination": "https://lane-4.onrender.com/health" },
     { "source": "/api/(.*)", "destination": "https://lane-4.onrender.com/api/$1" },
     { "source": "/api", "destination": "https://lane-4.onrender.com/api" },
+    { "source": "/uploads/(.*)", "destination": "https://lane-4.onrender.com/uploads/$1" },
     { "source": "/.wf_graphql/(.*)", "destination": "https://lane-4.onrender.com/.wf_graphql/$1" },
     { "source": "/.wf_graphql", "destination": "https://lane-4.onrender.com/.wf_graphql" },
     { "source": "/graphql", "destination": "https://lane-4.onrender.com/graphql" },

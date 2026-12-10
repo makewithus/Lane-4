@@ -53,6 +53,11 @@ var formatDateString = window.formatDateString || formatDateTime;
     if (!url) return '';
     if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) return url;
     const clean = url.replace(/^(\.\.\/|\.\/|\/)+/, '');
+    if (clean.startsWith('uploads/') && typeof window !== 'undefined' && window.LANE4_CONFIG && /^https?:\/\//i.test(window.LANE4_CONFIG.API_BASE_URL || '')) {
+      try {
+        return `${new URL(window.LANE4_CONFIG.API_BASE_URL).origin}/${clean}`;
+      } catch (_) {}
+    }
     if (typeof window !== 'undefined' && window.location && window.location.protocol === 'file:') {
       return `../${clean}`;
     }
@@ -5826,8 +5831,219 @@ var formatDateString = window.formatDateString || formatDateTime;
     return String(val || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
   }
 
+  let adminShowcaseCatalog = {
+    categories: [],
+    products: [],
+    brands: []
+  };
+
+  function buildAdminShowcaseCatalog({ categories = [], products = [], brands = [] } = {}) {
+    const catMap = new Map();
+    (Array.isArray(categories) ? categories : []).forEach(c => {
+      if (!c || c.isDeleted || c.isPublished === false) return;
+      const slug = toAdminSlugStr(c.slug || c.name);
+      if (!slug || catMap.has(slug)) return;
+      catMap.set(slug, { slug, name: String(c.name || slug).trim() });
+    });
+
+    const prodMap = new Map();
+    (Array.isArray(products) ? products : []).forEach(p => {
+      if (!p || p.isDeleted || p.isPublished === false) return;
+      const slug = toAdminSlugStr(p.slug || p.name);
+      if (!slug || prodMap.has(slug)) return;
+      prodMap.set(slug, { slug, name: String(p.name || slug).trim() });
+    });
+
+    const brandList = (Array.isArray(brands) ? brands : [])
+      .filter(b => b && b.name)
+      .map(b => ({ slug: toAdminSlugStr(b.slug || b.name), name: String(b.name).trim() }));
+
+    adminShowcaseCatalog = {
+      categories: Array.from(catMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
+      products: Array.from(prodMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
+      brands: brandList
+    };
+  }
+
+  function safeDecodeUriComp(val) {
+    try {
+      return decodeURIComponent(String(val || ''));
+    } catch (_) {
+      return String(val || '');
+    }
+  }
+
+  function findCategoryOption(optionsList, slug) {
+    const clean = toAdminSlugStr(slug);
+    if (!clean) return null;
+    const aliasGroups = {
+      'racing-cap': ['racing-cap', 'racing-caps'],
+      'racing-caps': ['racing-caps', 'racing-cap'],
+      'goggles': ['goggles', 'swimming-goggles'],
+      'swimming-goggles': ['swimming-goggles', 'goggles'],
+      'combos': ['combos', 'combo-offers'],
+      'combo-offers': ['combo-offers', 'combos'],
+      'swimwear': ['swimwear', 'racing-suits', 'racing-suit'],
+      'racing-suits': ['racing-suits', 'racing-suit', 'swimwear']
+    };
+    const candidates = aliasGroups[clean] || [clean];
+    for (const c of candidates) {
+      const hit = optionsList.find(o => o.kind === 'category' && toAdminSlugStr(o.slug) === c);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function matchLinkToShowcaseOption(rawVal, optionsList, isCategorySlugMode) {
+    const val = String(rawVal || '').trim();
+    if (!val) return '';
+    const exact = optionsList.find(o => o.value === val);
+    if (exact) return exact.value;
+
+    const cleanRel = val.replace(/^(\.\.\/|\.\/|\/)+/, '');
+    const exactNoSlash = optionsList.find(o => o.value === cleanRel);
+    if (exactNoSlash) return exactNoSlash.value;
+
+    if (isCategorySlugMode) {
+      const catSlugMatch = cleanRel.match(/^category\/(?:detail\.html\?slug=([^&#]+)|([^/?#]+?)(?:\.html)?$)/i);
+      const candidate = catSlugMatch ? (catSlugMatch[1] || catSlugMatch[2]) : cleanRel;
+      const foundCat = findCategoryOption(optionsList, safeDecodeUriComp(candidate || ''));
+      if (foundCat) return foundCat.value;
+    }
+
+    const catDetailMatch = cleanRel.match(/^category\/detail\.html\?slug=([^&#]+)/i) || cleanRel.match(/^category\/([^/?#]+?)(?:\.html)?$/i);
+    if (catDetailMatch) {
+      const foundCat = findCategoryOption(optionsList, safeDecodeUriComp(catDetailMatch[1]));
+      if (foundCat) return foundCat.value;
+    }
+
+    const prodMatch = cleanRel.match(/^product\/detail\.html\?slug=([^&#]+)/i) || cleanRel.match(/^product\/([^/?#]+?)(?:\.html)?$/i);
+    if (prodMatch) {
+      const slug = toAdminSlugStr(safeDecodeUriComp(prodMatch[1]));
+      const foundProd = optionsList.find(o => o.kind === 'product' && toAdminSlugStr(o.slug) === slug);
+      if (foundProd) return foundProd.value;
+    }
+
+    const brandMatch = cleanRel.match(/^shop\.html\?brand=([^&#]+)/i);
+    if (brandMatch) {
+      const slug = toAdminSlugStr(safeDecodeUriComp(brandMatch[1]));
+      const foundBrand = optionsList.find(o => o.kind === 'brand' && toAdminSlugStr(o.slug) === slug);
+      if (foundBrand) return foundBrand.value;
+    }
+
+    return '__custom__';
+  }
+
+  function renderFriendlyLinkField({ fieldAttr = '', inputId = '', value = '', emptyLabel = '-- Optional / No Link --', placeholder = 'Custom URL or path (e.g. https://...)', isCategorySlugMode = false }) {
+    const rawVal = String(value || '').trim();
+    const pages = [
+      { kind: 'page', value: 'shop.html', label: 'All Products (Shop Page)' },
+      { kind: 'page', value: 'gallery.html', label: 'Photo Gallery' },
+      { kind: 'page', value: 'about.html', label: 'About Us' },
+      { kind: 'page', value: 'contact-us.html', label: 'Contact Us' },
+      { kind: 'page', value: 'faq.html', label: 'FAQ' }
+    ];
+    const catOpts = adminShowcaseCatalog.categories.map(c => ({
+      kind: 'category',
+      slug: c.slug,
+      value: isCategorySlugMode ? c.slug : `category/detail.html?slug=${c.slug}`,
+      label: c.name
+    }));
+    const brandOpts = adminShowcaseCatalog.brands.map(b => ({
+      kind: 'brand',
+      slug: b.slug,
+      value: `shop.html?brand=${b.slug}`,
+      label: b.name
+    }));
+    const prodOpts = isCategorySlugMode ? [] : adminShowcaseCatalog.products.map(p => ({
+      kind: 'product',
+      slug: p.slug,
+      value: `product/detail.html?slug=${p.slug}`,
+      label: p.name
+    }));
+
+    const allOpts = [...pages, ...catOpts, ...brandOpts, ...prodOpts];
+    const matchedVal = matchLinkToShowcaseOption(rawVal, allOpts, isCategorySlugMode);
+    const isCustom = matchedVal === '__custom__';
+    const effectiveInputVal = (!isCustom && matchedVal) ? matchedVal : rawVal;
+
+    const renderGroup = (groupLabel, items) => items.length
+      ? `<optgroup label="${escapeHtml(groupLabel)}">${items.map(it => `<option value="${escapeHtml(it.value)}" ${matchedVal === it.value ? 'selected' : ''}>${escapeHtml(it.label)}</option>`).join('')}</optgroup>`
+      : '';
+
+    return `
+      <div data-cms-link-wrap style="display:flex;flex-direction:column;gap:4px;">
+        <select data-cms-link-picker class="form-select" style="font-size:11.5px;width:100%;">
+          <option value="" ${matchedVal === '' ? 'selected' : ''}>${escapeHtml(emptyLabel)}</option>
+          ${renderGroup('Categories (Collections)', catOpts)}
+          ${renderGroup('Store Pages', pages)}
+          ${renderGroup('Brands', brandOpts)}
+          ${renderGroup('Specific Products', prodOpts)}
+          <option value="__custom__" ${isCustom ? 'selected' : ''}>Custom Link / URL...</option>
+        </select>
+        <input type="text" ${inputId ? `id="${escapeHtml(inputId)}"` : ''} ${fieldAttr} data-cms-link-input value="${escapeHtml(effectiveInputVal)}" class="form-input" placeholder="${escapeHtml(placeholder)}" style="font-size:11.5px;${isCustom ? '' : 'display:none;'}" />
+      </div>
+    `;
+  }
+
+  function renderAdminProductSlugSelect(selectedSlug) {
+    const cleanSlug = toAdminSlugStr(selectedSlug);
+    const hasMatch = cleanSlug && adminShowcaseCatalog.products.some(p => toAdminSlugStr(p.slug) === cleanSlug);
+    return `
+      <select data-hero-field="productSlug" class="form-select" style="font-size:12px;width:100%;">
+        <option value="" ${!cleanSlug ? 'selected' : ''}>-- None (No Live Price Tag) --</option>
+        ${adminShowcaseCatalog.products.map(p => `<option value="${escapeHtml(p.slug)}" ${cleanSlug === toAdminSlugStr(p.slug) ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
+        ${cleanSlug && !hasMatch ? `<option value="${escapeHtml(cleanSlug)}" selected>Saved Product (${escapeHtml(cleanSlug)})</option>` : ''}
+      </select>
+    `;
+  }
+
+  function bindShowcaseLinkPickers(rootEl) {
+    if (!rootEl || rootEl.dataset.l4LinkPickerBound) return;
+    rootEl.dataset.l4LinkPickerBound = '1';
+    rootEl.addEventListener('change', (e) => {
+      const sel = e.target.closest('[data-cms-link-picker]');
+      if (!sel) return;
+      const wrap = sel.closest('[data-cms-link-wrap]');
+      const input = wrap ? wrap.querySelector('[data-cms-link-input]') : null;
+      if (!input) return;
+      if (sel.value === '__custom__') {
+        input.style.display = 'block';
+        input.focus();
+      } else {
+        input.value = sel.value;
+        input.style.display = 'none';
+      }
+    });
+  }
+
+  let activeShowcaseUploads = 0;
+
+  function syncShowcaseSaveButtonState() {
+    const saveBtn = document.getElementById('btn-save-showcase');
+    if (!saveBtn) return;
+    if (activeShowcaseUploads > 0) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Uploading image...';
+    } else if (saveBtn.textContent === 'Uploading image...') {
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Save Showcase & Founder Media';
+    }
+  }
+
   async function uploadAdminShowcaseAsset(file, urlInput, previewImg) {
     if (!file) return;
+    const allowed = ['image/jpeg', 'image/png', 'image/webp'];
+    if (file.type && !allowed.includes(file.type)) {
+      showToast('Please select a JPG, PNG, or WEBP image file.', 'error');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      showToast('Image exceeds maximum size of 5 MB. Please compress it first.', 'error');
+      return;
+    }
+    activeShowcaseUploads += 1;
+    syncShowcaseSaveButtonState();
     try {
       showToast('Uploading showcase image...', 'info');
       const fd = new FormData();
@@ -5835,51 +6051,112 @@ var formatDateString = window.formatDateString || formatDateTime;
       const upRes = await window.lane4ApiRequest('/admin/uploads/image', { method: 'POST', body: fd });
       const uploadedUrl = upRes && upRes.data && (upRes.data.secureUrl || upRes.data.url);
       if (uploadedUrl) {
-        if (urlInput) urlInput.value = uploadedUrl;
+        if (urlInput) {
+          urlInput.value = uploadedUrl;
+          urlInput.style.borderColor = '';
+        }
         if (previewImg) previewImg.src = resolveAdminAsset(uploadedUrl);
         showToast('Image uploaded! Click "Save Showcase & Founder Media" to publish.', 'info');
+      } else {
+        showToast('Upload succeeded cleanly, but no URL was returned. Please try again.', 'error');
       }
     } catch (err) {
       showToast(`Upload failed: ${err.message}`, 'error');
+    } finally {
+      activeShowcaseUploads = Math.max(0, activeShowcaseUploads - 1);
+      syncShowcaseSaveButtonState();
     }
   }
 
   function renderAdminHeroSlideRow(sl, idx) {
     const s = sl || {};
-    const imgUrl = s.imageUrl || '6424266ea05809dff501d86e/lane4-E9PJO_vL3E8-1600.jpg';
+    const imgUrl = s.imageUrl || '';
+    const imageFocus = ['right', 'upper', 'center'].includes(s.imageFocus) ? s.imageFocus : (s.alignRight ? 'right' : 'center');
+    const previewSrc = imgUrl
+      ? resolveAdminAsset(imgUrl)
+      : "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='54' viewBox='0 0 96 54'%3E%3Crect width='96' height='54' fill='%23f1f5f9'/%3E%3Ctext x='48' y='31' font-family='sans-serif' font-size='10' fill='%2364748b' text-anchor='middle'%3ENo Photo%3C/text%3E%3C/svg%3E";
     return `
       <div class="l4-cms-row" data-cms-hero-row style="border:1px solid #cbd5e1;background:#ffffff;padding:12px;margin-bottom:10px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid #e2e8f0;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid #e2e8f0;flex-wrap:wrap;">
           <strong style="font-size:12px;color:#111111;">Slide #${idx + 1}</strong>
-          <div style="display:flex;align-items:center;gap:10px;">
-            <label style="font-size:11px;display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:#475569;">
-              <input type="checkbox" data-hero-field="alignRight" ${s.alignRight ? 'checked' : ''} /> Focus Image Right
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <label style="font-size:11px;display:inline-flex;align-items:center;gap:5px;color:#475569;margin-right:4px;">
+              <span>Photo Framing:</span>
+              <select data-hero-field="imageFocus" class="form-select" style="font-size:11px;padding:2px 6px;width:auto;">
+                <option value="center" ${imageFocus === 'center' ? 'selected' : ''}>Center</option>
+                <option value="right" ${imageFocus === 'right' ? 'selected' : ''}>Focus Right</option>
+                <option value="upper" ${imageFocus === 'upper' ? 'selected' : ''}>Focus Top</option>
+              </select>
             </label>
-            <button type="button" class="btn btn-outline" data-cms-remove style="padding:3px 9px;font-size:11px;color:#dc2626;border-color:#fca5a5;">Remove</button>
+            <button type="button" class="btn btn-outline" data-cms-move="up" title="Move Slide Up" style="padding:3px 7px;font-size:11px;">↑</button>
+            <button type="button" class="btn btn-outline" data-cms-move="down" title="Move Slide Down" style="padding:3px 7px;font-size:11px;">↓</button>
+            <button type="button" class="btn btn-outline" data-cms-remove style="padding:3px 9px;font-size:11px;color:#dc2626;border-color:#fca5a5;">Remove Slide</button>
           </div>
         </div>
         <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
-          <img data-cms-preview src="${escapeHtml(resolveAdminAsset(imgUrl))}" alt="Slide" style="width:96px;height:54px;object-fit:cover;border:1px solid #cbd5e1;background:#f8fafc;" />
+          <img data-cms-preview src="${escapeHtml(previewSrc)}" alt="Slide" style="width:96px;height:54px;object-fit:cover;border:1px solid #cbd5e1;background:#f8fafc;" />
           <div style="flex:1;min-width:200px;">
+            <div style="font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Slide Photo * <span style="font-weight:500;color:#64748b;">(Upload JPG, PNG, WEBP or paste image URL below)</span></div>
             <input type="file" data-cms-file accept="image/png,image/jpeg,image/webp" style="font-size:11px;width:100%;margin-bottom:4px;" />
-            <input type="text" data-hero-field="imageUrl" data-cms-url value="${escapeHtml(imgUrl)}" class="form-input" placeholder="Banner Image Path / URL" style="font-size:11.5px;" />
+            <input type="text" data-hero-field="imageUrl" data-cms-url value="${escapeHtml(imgUrl)}" class="form-input" placeholder="Banner Image Path / URL (required)" style="font-size:11.5px;" />
           </div>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:8px;margin-bottom:8px;">
-          <input type="text" data-hero-field="badge" value="${escapeHtml(s.badge || '')}" class="form-input" placeholder="Badge (e.g. NEW ARRIVAL · 20% OFF)" style="font-size:12px;" />
-          <input type="text" data-hero-field="productSlug" value="${escapeHtml(s.productSlug || '')}" class="form-input" placeholder="Linked Product Slug (optional)" style="font-size:12px;" />
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:10px;margin-bottom:8px;">
+          <div>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Top Badge Pill (Optional)</label>
+            <input type="text" data-hero-field="badge" value="${escapeHtml(s.badge || '')}" class="form-input" placeholder="e.g. LAUNCH OFFER · 24% OFF" style="font-size:12px;" />
+          </div>
+          <div>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Link Live Product Price (Optional)</label>
+            ${renderAdminProductSlugSelect(s.productSlug)}
+          </div>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:8px;margin-bottom:8px;">
-          <textarea data-hero-field="title" rows="2" class="form-textarea" placeholder="Hero Title (supports new line)" style="font-size:12px;">${escapeHtml(s.title || '')}</textarea>
-          <textarea data-hero-field="subtitle" rows="2" class="form-textarea" placeholder="Subtitle / Description" style="font-size:12px;">${escapeHtml(s.subtitle || '')}</textarea>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:10px;margin-bottom:8px;">
+          <div>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Banner Headline (Optional)</label>
+            <textarea data-hero-field="title" rows="2" class="form-textarea" placeholder="Leave blank for photo-only banner (Enter for new line)" style="font-size:12px;">${escapeHtml(s.title || '')}</textarea>
+          </div>
+          <div>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Banner Description (Optional)</label>
+            <textarea data-hero-field="subtitle" rows="2" class="form-textarea" placeholder="Short description below headline" style="font-size:12px;">${escapeHtml(s.subtitle || '')}</textarea>
+          </div>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(160px, 1fr));gap:8px;margin-bottom:6px;">
-          <input type="text" data-hero-field="primaryText" value="${escapeHtml(s.primaryText || '')}" class="form-input" placeholder="Primary Button Text" style="font-size:11.5px;" />
-          <input type="text" data-hero-field="primaryHref" value="${escapeHtml(s.primaryHref || 'shop.html')}" class="form-input" placeholder="Primary Link (e.g. shop.html)" style="font-size:11.5px;" />
-          <input type="text" data-hero-field="secondaryText" value="${escapeHtml(s.secondaryText || '')}" class="form-input" placeholder="Secondary Button Text" style="font-size:11.5px;" />
-          <input type="text" data-hero-field="secondaryHref" value="${escapeHtml(s.secondaryHref || '')}" class="form-input" placeholder="Secondary Link" style="font-size:11.5px;" />
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(160px, 1fr));gap:10px;margin-bottom:8px;">
+          <div>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Offer Price Text (Optional)</label>
+            <input type="text" data-hero-field="priceText" value="${escapeHtml(s.priceText || '')}" class="form-input" placeholder="e.g. ₹2,969 (auto if blank &amp; linked)" style="font-size:11.5px;" />
+          </div>
+          <div>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">MRP Strikethrough (Optional)</label>
+            <input type="text" data-hero-field="mrpText" value="${escapeHtml(s.mrpText || '')}" class="form-input" placeholder="e.g. ₹3,899 (auto if blank &amp; linked)" style="font-size:11.5px;" />
+          </div>
+          <div>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Green Promo / Save Tag (Optional)</label>
+            <input type="text" data-hero-field="saveLabel" value="${escapeHtml(s.saveLabel || '')}" class="form-input" placeholder="e.g. SAVE ₹930 · LIMITED LAUNCH PRICE" style="font-size:11.5px;" />
+          </div>
         </div>
-        <input type="text" data-hero-field="ticker" value="${escapeHtml(s.ticker || '')}" class="form-input" placeholder="Sale Ticker Bar Text (shown below banner)" style="font-size:11.5px;" />
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(160px, 1fr));gap:10px;margin-bottom:8px;">
+          <div>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Primary Button Text</label>
+            <input type="text" data-hero-field="primaryText" value="${escapeHtml(s.primaryText || '')}" class="form-input" placeholder="e.g. Shop Now (blank hides button)" style="font-size:11.5px;" />
+          </div>
+          <div>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Primary Button Goes To</label>
+            ${renderFriendlyLinkField({ fieldAttr: 'data-hero-field="primaryHref"', value: s.primaryHref || '', emptyLabel: '-- Choose page / category --', placeholder: 'Custom URL (e.g. https://...)' })}
+          </div>
+          <div>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Secondary Button Text</label>
+            <input type="text" data-hero-field="secondaryText" value="${escapeHtml(s.secondaryText || '')}" class="form-input" placeholder="Optional 2nd button label" style="font-size:11.5px;" />
+          </div>
+          <div>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Secondary Button Goes To</label>
+            ${renderFriendlyLinkField({ fieldAttr: 'data-hero-field="secondaryHref"', value: s.secondaryHref || '', emptyLabel: '-- None --', placeholder: 'Custom URL (e.g. https://...)' })}
+          </div>
+        </div>
+        <div>
+          <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Bottom Strip Slide Message (Optional)</label>
+          <input type="text" data-hero-field="ticker" value="${escapeHtml(s.ticker || '')}" class="form-input" placeholder="Text shown in the black strip below when this slide is active" style="font-size:11.5px;" />
+        </div>
       </div>
     `;
   }
@@ -5900,10 +6177,19 @@ var formatDateString = window.formatDateString || formatDateTime;
             <input type="text" data-card-field="imageUrl" data-cms-url value="${escapeHtml(imgUrl)}" class="form-input" placeholder="Card Image Path / URL" style="font-size:11.5px;" />
           </div>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:8px;">
-          <input type="text" data-card-field="title" value="${escapeHtml(c.title || '')}" class="form-input" placeholder="Card Title (e.g. Swimwear Collection)" style="font-size:12px;" />
-          <input type="text" data-card-field="categorySlug" list="l4-settings-cat-datalist" value="${escapeHtml(c.categorySlug || '')}" class="form-input" placeholder="Category Slug / URL (e.g. swimwear)" style="font-size:12px;" />
-          <input type="text" data-card-field="ctaText" value="${escapeHtml(c.ctaText || 'Shop')}" class="form-input" placeholder="Button Label (Shop)" style="font-size:12px;" />
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:10px;">
+          <div>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Card Title</label>
+            <input type="text" data-card-field="title" value="${escapeHtml(c.title || '')}" class="form-input" placeholder="e.g. Swimwear Collection" style="font-size:12px;" />
+          </div>
+          <div>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Opens Category / Page</label>
+            ${renderFriendlyLinkField({ fieldAttr: 'data-card-field="categorySlug"', value: c.categorySlug || '', emptyLabel: '-- Choose category / page --', placeholder: 'Custom link or category slug', isCategorySlugMode: true })}
+          </div>
+          <div>
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Button Label</label>
+            <input type="text" data-card-field="ctaText" value="${escapeHtml(c.ctaText || 'Shop')}" class="form-input" placeholder="Shop" style="font-size:12px;" />
+          </div>
         </div>
       </div>
     `;
@@ -5951,10 +6237,35 @@ var formatDateString = window.formatDateString || formatDateTime;
       rows.forEach((row, idx) => {
         const titleEl = row.querySelector('strong');
         if (titleEl && rowTitlePrefix) titleEl.textContent = `${rowTitlePrefix} #${idx + 1}`;
+        const upBtn = row.querySelector('[data-cms-move="up"]');
+        const downBtn = row.querySelector('[data-cms-move="down"]');
+        if (upBtn) {
+          upBtn.disabled = idx === 0;
+          upBtn.style.opacity = idx === 0 ? '0.4' : '1';
+        }
+        if (downBtn) {
+          downBtn.disabled = idx === rows.length - 1;
+          downBtn.style.opacity = idx === rows.length - 1 ? '0.4' : '1';
+        }
       });
     }
 
     listEl.addEventListener('click', (e) => {
+      const moveBtn = e.target.closest('[data-cms-move]');
+      if (moveBtn) {
+        const row = moveBtn.closest(rowSelector);
+        const dir = moveBtn.getAttribute('data-cms-move');
+        if (row && dir === 'up' && row.previousElementSibling) {
+          listEl.insertBefore(row, row.previousElementSibling);
+          refreshRowMeta();
+          row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        } else if (row && dir === 'down' && row.nextElementSibling) {
+          listEl.insertBefore(row.nextElementSibling, row);
+          refreshRowMeta();
+          row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+        return;
+      }
       const rem = e.target.closest('[data-cms-remove]');
       if (!rem) return;
       const rows = listEl.querySelectorAll(rowSelector);
@@ -6034,16 +6345,19 @@ var formatDateString = window.formatDateString || formatDateTime;
     showTopLoader();
 
     try {
-      const [payRes, shipRes, storeRes, catRes] = await Promise.all([
+      const [payRes, shipRes, storeRes, catRes, prodRes] = await Promise.all([
         window.lane4ApiRequest('/store/payment-settings').catch(() => window.lane4ApiRequest('/admin/store/payment-settings')),
         window.lane4ApiRequest('/shipping/settings'),
         window.lane4ApiRequest('/admin/store/settings').catch(() => null),
-        window.lane4ApiRequest('/categories').catch(() => null)
+        window.lane4ApiRequest('/categories').catch(() => window.lane4ApiRequest('/admin/categories').catch(() => null)),
+        window.lane4ApiRequest('/products?limit=200').catch(() => window.lane4ApiRequest('/admin/products?limit=200').catch(() => null))
       ]);
       const p = (payRes && payRes.data) || {};
       const s = (shipRes && shipRes.data) || {};
       const st = (storeRes && storeRes.data) || {};
-      const liveCats = (catRes && Array.isArray(catRes.data) && catRes.data) || [];
+      const liveCats = ((catRes && Array.isArray(catRes.data) && catRes.data) || []).filter(c => c && !c.isDeleted && c.isPublished !== false);
+      const liveProds = ((prodRes && prodRes.data && prodRes.data.products) || (Array.isArray(prodRes && prodRes.data) ? prodRes.data : []))
+        .filter(pr => pr && !pr.isDeleted && pr.isPublished !== false);
 
       const freeThresh = Math.round(((s.freeShippingThresholdPaise !== undefined ? s.freeShippingThresholdPaise : 199900)) / 100);
       const stdRate = Math.round(((s.baseShippingChargePaise !== undefined ? s.baseShippingChargePaise : (s.standardRatePaise !== undefined ? s.standardRatePaise : 9900))) / 100);
@@ -6051,25 +6365,19 @@ var formatDateString = window.formatDateString || formatDateTime;
       const sc = st.showcase || {};
       const sp = sc.spotlight || {};
       const sr = sc.story || {};
+      const hb = sc.heroBar || {};
       const fList = Array.isArray(sc.founders) ? sc.founders : [];
       const heroSlidesList = Array.isArray(sc.heroSlides) && sc.heroSlides.length ? sc.heroSlides : [];
       const catCardsList = Array.isArray(sc.categoryCards) && sc.categoryCards.length ? sc.categoryCards : [];
       const brandsList = Array.isArray(sc.brands) && sc.brands.length ? sc.brands : [];
       syncAdminBrandDatalists(brandsList);
+      buildAdminShowcaseCatalog({ categories: liveCats, products: liveProds, brands: brandsList });
       const f0 = fList[0] || { name: 'Yash Gulhane', role: 'Founder', bio: 'International medalist swimmer and B.Tech Engineer.', imageUrl: '6424266ea05809dff501d86e/Yash-640w.jpeg' };
       const f1 = fList[1] || { name: 'Riddhi Parmar', role: 'Co-Founder', bio: 'International Masters medalist Swimmer , MBA in Finance and swim coach at VIBGYOR World Academy.', imageUrl: '6424266ea05809dff501d86e/lane4-mVXZfwNkZ68-640x960.jpg' };
-      const catSlugOptions = Array.from(new Set([
-        'swimwear',
-        'racing-suits',
-        'swimming-goggles',
-        'goggles',
-        'racing-cap',
-        'racing-caps',
-        'accessories',
-        'training-gear',
-        'combos',
-        ...liveCats.map(c => c.slug).filter(Boolean)
-      ])).map(sl => `<option value="${escapeHtml(sl)}"></option>`).join('');
+      const catSlugOptions = liveCats
+        .map(c => toAdminSlugStr(c.slug || c.name))
+        .filter(Boolean)
+        .map(sl => `<option value="${escapeHtml(sl)}"></option>`).join('');
 
       container.innerHTML = `
         <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 340px), 1fr));gap:24px;">
@@ -6397,8 +6705,8 @@ var formatDateString = window.formatDateString || formatDateTime;
                       <input type="text" id="set-sc-spot-cta" value="${escapeHtml(sp.ctaText || 'Shop')}" class="form-input" style="font-size:12px;" />
                     </div>
                     <div>
-                      <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Button Link</label>
-                      <input type="text" id="set-sc-spot-href" value="${escapeHtml(sp.ctaHref || 'shop.html')}" class="form-input" style="font-size:12px;" />
+                      <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Button Goes To</label>
+                      ${renderFriendlyLinkField({ inputId: 'set-sc-spot-href', value: sp.ctaHref || 'shop.html', emptyLabel: '-- Choose page / category --', placeholder: 'Custom URL (e.g. https://...)' })}
                     </div>
                   </div>
                 </div>
@@ -6431,8 +6739,8 @@ var formatDateString = window.formatDateString || formatDateTime;
                       <input type="text" id="set-sc-story-cta" value="${escapeHtml(sr.ctaText || 'Learn more about')}" class="form-input" style="font-size:12px;" />
                     </div>
                     <div>
-                      <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Button Link</label>
-                      <input type="text" id="set-sc-story-href" value="${escapeHtml(sr.ctaHref || 'about.html')}" class="form-input" style="font-size:12px;" />
+                      <label style="display:block;font-size:11px;font-weight:700;color:#334155;margin-bottom:4px;">Button Goes To</label>
+                      ${renderFriendlyLinkField({ inputId: 'set-sc-story-href', value: sr.ctaHref || 'about.html', emptyLabel: '-- Choose page / category --', placeholder: 'Custom URL (e.g. https://...)' })}
                     </div>
                   </div>
                 </div>
@@ -6508,14 +6816,31 @@ var formatDateString = window.formatDateString || formatDateTime;
               </details>
 
               <!-- Homepage Hero Carousel Slides -->
-              <details style="border:1.5px solid #e2e8f0;background:#f8fafc;padding:14px 16px;margin-bottom:18px;">
+              <details open style="border:1.5px solid #e2e8f0;background:#f8fafc;padding:14px 16px;margin-bottom:18px;">
                 <summary style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#111111;">
                   <span>Homepage Hero Carousel Slides (<span id="cms-hero-count">${heroSlidesList.length} slides</span>)</span>
-                  <span style="font-size:11px;font-weight:600;color:#64748b;text-transform:none;">Click to expand</span>
+                  <span style="font-size:11px;font-weight:600;color:#64748b;text-transform:none;">Click to collapse / expand</span>
                 </summary>
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 0;">
-                  <div style="font-size:11.5px;color:#64748b;flex:1;min-width:200px;">Customize homepage top carousel banners, badges, headlines, CTA links, and bottom sale ticker copy.</div>
+                  <div style="font-size:11.5px;color:#64748b;flex:1;min-width:200px;">Edit every part of the homepage hero carousel (photos, badges, headlines, prices, green save tags, buttons, bottom sale strip &amp; slide order), then click Save below.</div>
                   <button type="button" id="btn-add-cms-hero-slide" class="btn btn-outline" style="padding:6px 12px;font-size:11.5px;font-weight:700;">+ Add Hero Slide</button>
+                </div>
+                <div style="border:1px solid #cbd5e1;background:#ffffff;padding:12px;margin-bottom:12px;">
+                  <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.4px;color:#111111;margin-bottom:8px;">Bottom Carousel Sale Bar (Shared Below All Slides)</div>
+                  <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(170px, 1fr));gap:10px;">
+                    <div>
+                      <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Left Pill Label</label>
+                      <input type="text" id="set-sc-hbar-pill" value="${escapeHtml(hb.pillText !== undefined ? hb.pillText : 'LANE4 SALE')}" class="form-input" placeholder="e.g. LANE4 SALE (blank hides pill)" style="font-size:12px;" />
+                    </div>
+                    <div>
+                      <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Right Action Text</label>
+                      <input type="text" id="set-sc-hbar-cta" value="${escapeHtml(hb.ctaText !== undefined ? hb.ctaText : 'Shop Sale')}" class="form-input" placeholder="e.g. Shop Sale (blank hides link)" style="font-size:12px;" />
+                    </div>
+                    <div>
+                      <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Right Action Goes To</label>
+                      ${renderFriendlyLinkField({ inputId: 'set-sc-hbar-href', value: hb.ctaHref || 'shop.html', emptyLabel: '-- Choose page / category --', placeholder: 'Custom URL (e.g. https://...)' })}
+                    </div>
+                  </div>
                 </div>
                 <div id="cms-hero-slides-list">
                   ${heroSlidesList.map((sl, i) => renderAdminHeroSlideRow(sl, i)).join('')}
@@ -6783,9 +7108,10 @@ var formatDateString = window.formatDateString || formatDateTime;
       const heroRepeaterCtrl = bindShowcaseRepeater(cmsHeroListEl, document.getElementById('btn-add-cms-hero-slide'), renderAdminHeroSlideRow, '[data-cms-hero-row]', {
         countEl: document.getElementById('cms-hero-count'),
         countLabel: 'slides',
-        focusSelector: '[data-hero-field="badge"]',
+        focusSelector: '[data-cms-url]',
         rowTitlePrefix: 'Slide'
       });
+      if (heroRepeaterCtrl) heroRepeaterCtrl.refreshRowMeta();
       const cardsRepeaterCtrl = bindShowcaseRepeater(cmsCardsListEl, document.getElementById('btn-add-cms-cat-card'), renderAdminCategoryCardRow, '[data-cms-card-row]', {
         countEl: document.getElementById('cms-cards-count'),
         countLabel: 'cards',
@@ -6801,8 +7127,29 @@ var formatDateString = window.formatDateString || formatDateTime;
 
       const showcaseForm = document.getElementById('lane4-settings-showcase-form');
       if (showcaseForm) {
+        bindShowcaseLinkPickers(showcaseForm);
         showcaseForm.onsubmit = async (e) => {
           e.preventDefault();
+          if (activeShowcaseUploads > 0) {
+            showToast('Please wait for the image upload to finish before saving.', 'info');
+            return;
+          }
+          if (cmsHeroListEl) {
+            const heroRows = Array.from(cmsHeroListEl.querySelectorAll('[data-cms-hero-row]'));
+            for (let i = 0; i < heroRows.length; i++) {
+              const imgEl = heroRows[i].querySelector('[data-hero-field="imageUrl"]');
+              if (imgEl && !imgEl.value.trim()) {
+                const detailsEl = cmsHeroListEl.closest('details');
+                if (detailsEl) detailsEl.open = true;
+                imgEl.style.borderColor = '#dc2626';
+                imgEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                imgEl.focus();
+                showToast(`Please upload a Slide Photo or enter an Image URL for Slide #${i + 1} (or click Remove Slide).`, 'error');
+                return;
+              }
+              if (imgEl) imgEl.style.borderColor = '';
+            }
+          }
           // Validate non-empty Brand Names and Category Card Titles so blank newly added rows aren't silently dropped
           if (cmsBrandsListEl) {
             const brandRows = Array.from(cmsBrandsListEl.querySelectorAll('[data-cms-brand-row]'));
@@ -6840,19 +7187,25 @@ var formatDateString = window.formatDateString || formatDateTime;
           if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
           try {
             const nextHeroSlides = readShowcaseList(cmsHeroListEl, '[data-cms-hero-row]', 'data-hero-field', (obj) => {
-              if (!obj.title && !obj.imageUrl) return null;
+              const img = String(obj.imageUrl || '').trim();
+              if (!img) return null;
+              const focus = ['right', 'upper', 'center'].includes(obj.imageFocus) ? obj.imageFocus : 'center';
               return {
                 badge: obj.badge || '',
-                title: obj.title || 'Own your lane.',
+                title: obj.title || '',
                 subtitle: obj.subtitle || '',
-                imageUrl: obj.imageUrl || '6424266ea05809dff501d86e/lane4-E9PJO_vL3E8-1600.jpg',
-                primaryText: obj.primaryText || 'Shop Now',
-                primaryHref: obj.primaryHref || 'shop.html',
+                imageUrl: img,
+                priceText: obj.priceText || '',
+                mrpText: obj.mrpText || '',
+                saveLabel: obj.saveLabel || '',
+                primaryText: obj.primaryText || '',
+                primaryHref: obj.primaryText ? (obj.primaryHref || 'shop.html') : '',
                 secondaryText: obj.secondaryText || '',
                 secondaryHref: obj.secondaryHref || '',
                 productSlug: toAdminSlugStr(obj.productSlug),
                 ticker: obj.ticker || '',
-                alignRight: Boolean(obj.alignRight)
+                imageFocus: focus,
+                alignRight: focus === 'right'
               };
             });
 
@@ -6910,7 +7263,12 @@ var formatDateString = window.formatDateString || formatDateTime;
                     imageUrl: (document.getElementById('set-sc-f1-img')?.value || '').trim()
                   }
                 ],
-                ...(nextHeroSlides.length ? { heroSlides: nextHeroSlides } : {}),
+                  heroBar: {
+                    pillText: (document.getElementById('set-sc-hbar-pill')?.value || '').trim(),
+                    ctaText: (document.getElementById('set-sc-hbar-cta')?.value || '').trim(),
+                    ctaHref: (document.getElementById('set-sc-hbar-href')?.value || '').trim()
+                  },
+                  ...(nextHeroSlides.length ? { heroSlides: nextHeroSlides } : {}),
                 ...(nextCategoryCards.length ? { categoryCards: nextCategoryCards } : {}),
                 ...(nextBrands.length ? { brands: nextBrands } : {})
               }
@@ -6921,9 +7279,16 @@ var formatDateString = window.formatDateString || formatDateTime;
               body: JSON.stringify(showcasePayload)
             });
             const savedShowcase = (saveRes && saveRes.data && saveRes.data.showcase) || {};
+            try {
+              if (window.localStorage && savedShowcase && typeof savedShowcase === 'object') {
+                window.localStorage.setItem('lane4_showcase_cache', JSON.stringify(savedShowcase));
+              }
+            } catch (_) {}
             const savedBrands = savedShowcase.brands || nextBrands;
             const savedCards = savedShowcase.categoryCards || nextCategoryCards;
             const savedHeroes = savedShowcase.heroSlides || nextHeroSlides;
+            syncAdminBrandDatalists(savedBrands);
+            buildAdminShowcaseCatalog({ categories: liveCats, products: liveProds, brands: savedBrands });
             if (cmsBrandsListEl && Array.isArray(savedBrands)) {
               cmsBrandsListEl.innerHTML = savedBrands.map((b, i) => renderAdminBrandRow(b, i)).join('');
               if (brandsRepeaterCtrl) brandsRepeaterCtrl.refreshRowMeta();
@@ -6936,8 +7301,7 @@ var formatDateString = window.formatDateString || formatDateTime;
               cmsHeroListEl.innerHTML = savedHeroes.map((s, i) => renderAdminHeroSlideRow(s, i)).join('');
               if (heroRepeaterCtrl) heroRepeaterCtrl.refreshRowMeta();
             }
-            syncAdminBrandDatalists(savedBrands);
-            showToast(`Saved (${savedBrands.length} brands, ${savedCards.length} cards, ${savedHeroes.length} slides)! Hard-refresh storefront to see live updates.`);
+            showToast(`Saved (${savedBrands.length} brands, ${savedCards.length} cards, ${savedHeroes.length} slides)! Changes are live on the storefront.`);
           } catch (err) {
             showToast(err.message || 'Failed to save showcase media settings', 'error');
           } finally {
