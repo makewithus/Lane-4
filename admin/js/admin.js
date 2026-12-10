@@ -6225,6 +6225,97 @@ var formatDateString = window.formatDateString || formatDateTime;
     `;
   }
 
+  function renderAdminGalleryPhotoRow(photo, pIdx) {
+    const p = photo || {};
+    const imgUrl = String(p.imageUrl || '').trim();
+    const isFeatured = pIdx === 0;
+    return `
+      <div class="l4-cms-row" data-gal-photo-row style="border:1px solid #cbd5e1;background:#ffffff;padding:10px 12px;margin-bottom:8px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <span data-gal-photo-badge style="font-size:11px;font-weight:800;padding:2px 8px;text-transform:uppercase;letter-spacing:0.3px;${isFeatured ? 'background:#111111;color:#ffffff;' : 'background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;'}">${isFeatured ? 'Photo #1 — Featured Large Photo' : `Photo #${pIdx + 1} — Grid Photo`}</span>
+          <div style="display:flex;align-items:center;gap:5px;">
+            <button type="button" class="btn btn-outline" data-gal-photo-move="up" title="Move photo up" style="padding:2px 7px;font-size:11px;font-weight:800;">&uarr;</button>
+            <button type="button" class="btn btn-outline" data-gal-photo-move="down" title="Move photo down" style="padding:2px 7px;font-size:11px;font-weight:800;">&darr;</button>
+            <button type="button" class="btn btn-outline" data-gal-photo-remove style="padding:2px 8px;font-size:11px;color:#dc2626;border-color:#fca5a5;">Remove Photo</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+          <img data-cms-preview ${imgUrl ? `src="${escapeHtml(resolveAdminAsset(imgUrl))}"` : ''} alt="Gallery photo preview" style="width:68px;height:68px;object-fit:cover;border:1px solid #cbd5e1;background:#e2e8f0;flex-shrink:0;" />
+          <div style="flex:1;min-width:210px;display:grid;grid-template-columns:1fr;gap:5px;">
+            <input type="file" data-gal-file accept="image/png,image/jpeg,image/webp" style="font-size:11px;width:100%;" />
+            <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(170px, 1fr));gap:8px;">
+              <input type="text" data-gal-photo-field="imageUrl" data-gal-url value="${escapeHtml(imgUrl)}" class="form-input" placeholder="Upload photo above or paste image URL *" style="font-size:11.5px;" />
+              <input type="text" data-gal-photo-field="alt" value="${escapeHtml(p.alt || '')}" class="form-input" placeholder="Caption / Alt text (optional)" style="font-size:11.5px;" />
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAdminGallerySectionCard(section, sIdx) {
+    const sec = section || {};
+    const secId = String(sec.id || '').trim();
+    const secName = String(sec.name || '').trim();
+    const photos = Array.isArray(sec.photos) && sec.photos.length ? sec.photos : [{ imageUrl: '', alt: '' }];
+    return `
+      <div class="l4-cms-row" data-cms-gallery-sec data-gallery-sec-id="${escapeHtml(secId)}" data-gallery-orig-name="${escapeHtml(secName)}" style="border:1.5px solid #cbd5e1;background:#ffffff;padding:12px 14px;margin-bottom:12px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <strong data-gal-sec-title style="font-size:12.5px;color:#111111;">Subcategory #${sIdx + 1}${secName ? ` &mdash; ${escapeHtml(secName)}` : ''} (${photos.length} ${photos.length === 1 ? 'photo' : 'photos'})</strong>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="btn btn-outline" data-gal-sec-move="up" title="Move subcategory up" style="padding:3px 8px;font-size:11px;font-weight:800;">&uarr;</button>
+            <button type="button" class="btn btn-outline" data-gal-sec-move="down" title="Move subcategory down" style="padding:3px 8px;font-size:11px;font-weight:800;">&darr;</button>
+            <button type="button" class="btn btn-outline" data-gal-sec-remove style="padding:3px 9px;font-size:11px;color:#dc2626;border-color:#fca5a5;">Remove Subcategory</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:10px;">
+          <div style="flex:1;min-width:220px;">
+            <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Subcategory Name * (Tab &amp; Section Title)</label>
+            <input type="text" data-gal-sec-field="name" value="${escapeHtml(secName)}" class="form-input" placeholder="e.g. Pool Sessions, Swim Meets 2026, Training" style="font-size:12px;font-weight:700;" />
+          </div>
+          <button type="button" class="btn btn-outline" data-gal-add-photo style="padding:8px 12px;font-size:11.5px;font-weight:700;">+ Add Photo</button>
+        </div>
+        <details ${sIdx === 0 || !secName ? 'open' : ''} style="border:1px solid #e2e8f0;background:#f8fafc;padding:8px 10px;">
+          <summary style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;font-size:11.5px;font-weight:700;color:#334155;">
+            <span>Photos in this Subcategory (<span data-gal-photo-count>${photos.length}</span>) &mdash; Click to expand / upload</span>
+            <span style="font-size:10.5px;font-weight:600;color:#64748b;">Photo #1 = large featured left/right photo</span>
+          </summary>
+          <div data-gal-photos-list style="margin-top:8px;">
+            ${photos.map((p, pIdx) => renderAdminGalleryPhotoRow(p, pIdx)).join('')}
+          </div>
+        </details>
+      </div>
+    `;
+  }
+
+  function moveDomRow(container, row, dir, onDone) {
+    if (!container || !row) return;
+    if (dir === 'up' && row.previousElementSibling) {
+      container.insertBefore(row, row.previousElementSibling);
+      if (onDone) onDone();
+      row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } else if (dir === 'down' && row.nextElementSibling) {
+      container.insertBefore(row.nextElementSibling, row);
+      if (onDone) onDone();
+      row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+
+  function updateMoveBtnGroup(rows, upSelector, downSelector) {
+    rows.forEach((row, idx) => {
+      const upBtn = row.querySelector(upSelector);
+      const downBtn = row.querySelector(downSelector);
+      if (upBtn) {
+        upBtn.disabled = idx === 0;
+        upBtn.style.opacity = idx === 0 ? '0.4' : '1';
+      }
+      if (downBtn) {
+        downBtn.disabled = idx === rows.length - 1;
+        downBtn.style.opacity = idx === rows.length - 1 ? '0.4' : '1';
+      }
+    });
+  }
+
   function bindShowcaseRepeater(listEl, addBtnEl, rowFactory, rowSelector, options = {}) {
     if (!listEl) return;
     const { countEl, countLabel = 'items', focusSelector = 'input[type="text"], textarea', rowTitlePrefix = 'Item' } = options;
@@ -6237,33 +6328,14 @@ var formatDateString = window.formatDateString || formatDateTime;
       rows.forEach((row, idx) => {
         const titleEl = row.querySelector('strong');
         if (titleEl && rowTitlePrefix) titleEl.textContent = `${rowTitlePrefix} #${idx + 1}`;
-        const upBtn = row.querySelector('[data-cms-move="up"]');
-        const downBtn = row.querySelector('[data-cms-move="down"]');
-        if (upBtn) {
-          upBtn.disabled = idx === 0;
-          upBtn.style.opacity = idx === 0 ? '0.4' : '1';
-        }
-        if (downBtn) {
-          downBtn.disabled = idx === rows.length - 1;
-          downBtn.style.opacity = idx === rows.length - 1 ? '0.4' : '1';
-        }
       });
+      updateMoveBtnGroup(rows, '[data-cms-move="up"]', '[data-cms-move="down"]');
     }
 
     listEl.addEventListener('click', (e) => {
       const moveBtn = e.target.closest('[data-cms-move]');
       if (moveBtn) {
-        const row = moveBtn.closest(rowSelector);
-        const dir = moveBtn.getAttribute('data-cms-move');
-        if (row && dir === 'up' && row.previousElementSibling) {
-          listEl.insertBefore(row, row.previousElementSibling);
-          refreshRowMeta();
-          row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        } else if (row && dir === 'down' && row.nextElementSibling) {
-          listEl.insertBefore(row.nextElementSibling, row);
-          refreshRowMeta();
-          row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }
+        moveDomRow(listEl, moveBtn.closest(rowSelector), moveBtn.getAttribute('data-cms-move'), refreshRowMeta);
         return;
       }
       const rem = e.target.closest('[data-cms-remove]');
@@ -6324,6 +6396,149 @@ var formatDateString = window.formatDateString || formatDateTime;
     return { refreshRowMeta };
   }
 
+  function bindAdminGalleryManager(listEl, addSecBtnEl, countEl) {
+    if (!listEl) return null;
+
+    function refreshMeta() {
+      const secCards = Array.from(listEl.querySelectorAll('[data-cms-gallery-sec]'));
+      if (countEl) {
+        countEl.textContent = `${secCards.length} ${secCards.length === 1 ? 'subcategory' : 'subcategories'}`;
+      }
+      updateMoveBtnGroup(secCards, '[data-gal-sec-move="up"]', '[data-gal-sec-move="down"]');
+      secCards.forEach((secCard, sIdx) => {
+        const nameInput = secCard.querySelector('[data-gal-sec-field="name"]');
+        const secName = nameInput ? nameInput.value.trim() : '';
+        const photosListEl = secCard.querySelector('[data-gal-photos-list]');
+        const photoRows = photosListEl ? Array.from(photosListEl.querySelectorAll('[data-gal-photo-row]')) : [];
+        const titleEl = secCard.querySelector('[data-gal-sec-title]');
+        if (titleEl) {
+          titleEl.textContent = `Subcategory #${sIdx + 1}${secName ? ` \u2014 ${secName}` : ''} (${photoRows.length} ${photoRows.length === 1 ? 'photo' : 'photos'})`;
+        }
+        const photoCountEl = secCard.querySelector('[data-gal-photo-count]');
+        if (photoCountEl) photoCountEl.textContent = String(photoRows.length);
+
+        updateMoveBtnGroup(photoRows, '[data-gal-photo-move="up"]', '[data-gal-photo-move="down"]');
+        photoRows.forEach((pRow, pIdx) => {
+          const badge = pRow.querySelector('[data-gal-photo-badge]');
+          if (!badge) return;
+          const isFeatured = pIdx === 0;
+          badge.textContent = isFeatured ? 'Photo #1 \u2014 Featured Large Photo' : `Photo #${pIdx + 1} \u2014 Grid Photo`;
+          badge.style.background = isFeatured ? '#111111' : '#f1f5f9';
+          badge.style.color = isFeatured ? '#ffffff' : '#334155';
+          badge.style.border = isFeatured ? 'none' : '1px solid #cbd5e1';
+        });
+      });
+    }
+
+    listEl.addEventListener('click', (e) => {
+      const secMove = e.target.closest('[data-gal-sec-move]');
+      if (secMove) {
+        moveDomRow(listEl, secMove.closest('[data-cms-gallery-sec]'), secMove.getAttribute('data-gal-sec-move'), refreshMeta);
+        return;
+      }
+      const secRem = e.target.closest('[data-gal-sec-remove]');
+      if (secRem) {
+        if (listEl.querySelectorAll('[data-cms-gallery-sec]').length <= 1) {
+          showToast('At least one gallery subcategory must remain.', 'error');
+          return;
+        }
+        const card = secRem.closest('[data-cms-gallery-sec]');
+        if (card) card.remove();
+        refreshMeta();
+        return;
+      }
+      const addPhotoBtn = e.target.closest('[data-gal-add-photo]');
+      if (addPhotoBtn) {
+        const secCard = addPhotoBtn.closest('[data-cms-gallery-sec]');
+        const secDetails = secCard ? secCard.querySelector('details') : null;
+        if (secDetails) secDetails.open = true;
+        const photosListEl = secCard ? secCard.querySelector('[data-gal-photos-list]') : null;
+        if (!photosListEl) return;
+        const pIdx = photosListEl.querySelectorAll('[data-gal-photo-row]').length;
+        photosListEl.insertAdjacentHTML('beforeend', renderAdminGalleryPhotoRow({ imageUrl: '', alt: '' }, pIdx));
+        refreshMeta();
+        const newRow = photosListEl.lastElementChild;
+        if (newRow) {
+          newRow.style.borderColor = '#111111';
+          newRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        return;
+      }
+      const pMove = e.target.closest('[data-gal-photo-move]');
+      if (pMove) {
+        const row = pMove.closest('[data-gal-photo-row]');
+        const container = row ? row.closest('[data-gal-photos-list]') : null;
+        moveDomRow(container, row, pMove.getAttribute('data-gal-photo-move'), refreshMeta);
+        return;
+      }
+      const pRem = e.target.closest('[data-gal-photo-remove]');
+      if (pRem) {
+        const row = pRem.closest('[data-gal-photo-row]');
+        const container = row ? row.closest('[data-gal-photos-list]') : null;
+        if (container && container.querySelectorAll('[data-gal-photo-row]').length <= 1) {
+          showToast('Each subcategory must have at least one photo.', 'error');
+          return;
+        }
+        if (row) row.remove();
+        refreshMeta();
+      }
+    });
+
+    listEl.addEventListener('input', (e) => {
+      if (e.target.matches('[data-gal-sec-field="name"]')) {
+        e.target.style.borderColor = '';
+        refreshMeta();
+        return;
+      }
+      if (e.target.matches('[data-gal-url]')) {
+        e.target.style.borderColor = '';
+        const row = e.target.closest('[data-gal-photo-row]');
+        const prev = row ? row.querySelector('[data-cms-preview]') : null;
+        if (prev) {
+          const val = e.target.value.trim();
+          if (val) prev.src = resolveAdminAsset(val);
+          else prev.removeAttribute('src');
+        }
+      }
+    });
+
+    listEl.addEventListener('change', async (e) => {
+      if (!e.target.matches('[data-gal-file]')) return;
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const row = e.target.closest('[data-gal-photo-row]');
+      const urlInput = row ? row.querySelector('[data-gal-url]') : null;
+      const prev = row ? row.querySelector('[data-cms-preview]') : null;
+      try {
+        await uploadAdminShowcaseAsset(file, urlInput, prev);
+      } finally {
+        e.target.value = '';
+      }
+    });
+
+    if (addSecBtnEl) {
+      addSecBtnEl.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const detailsEl = addSecBtnEl.closest('details');
+        if (detailsEl) detailsEl.open = true;
+        const sIdx = listEl.querySelectorAll('[data-cms-gallery-sec]').length;
+        listEl.insertAdjacentHTML('beforeend', renderAdminGallerySectionCard({ id: '', name: '', photos: [{ imageUrl: '', alt: '' }] }, sIdx));
+        refreshMeta();
+        const newCard = listEl.lastElementChild;
+        if (newCard) {
+          newCard.style.borderColor = '#111111';
+          newCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const nameInput = newCard.querySelector('[data-gal-sec-field="name"]');
+          if (nameInput) setTimeout(() => { try { nameInput.focus(); } catch (_) {} }, 120);
+        }
+      };
+    }
+
+    refreshMeta();
+    return { refreshMeta };
+  }
+
   function readShowcaseList(listEl, rowSelector, fieldAttr, mapper) {
     if (!listEl) return [];
     return Array.from(listEl.querySelectorAll(rowSelector)).map(row => {
@@ -6370,6 +6585,8 @@ var formatDateString = window.formatDateString || formatDateTime;
       const heroSlidesList = Array.isArray(sc.heroSlides) && sc.heroSlides.length ? sc.heroSlides : [];
       const catCardsList = Array.isArray(sc.categoryCards) && sc.categoryCards.length ? sc.categoryCards : [];
       const brandsList = Array.isArray(sc.brands) && sc.brands.length ? sc.brands : [];
+      const galleryCfg = (sc.gallery && typeof sc.gallery === 'object') ? sc.gallery : {};
+      const gallerySectionsList = Array.isArray(galleryCfg.sections) && galleryCfg.sections.length ? galleryCfg.sections : [];
       syncAdminBrandDatalists(brandsList);
       buildAdminShowcaseCatalog({ categories: liveCats, products: liveProds, brands: brandsList });
       const f0 = fList[0] || { name: 'Yash Gulhane', role: 'Founder', bio: 'International medalist swimmer and B.Tech Engineer.', imageUrl: '6424266ea05809dff501d86e/Yash-640w.jpeg' };
@@ -6657,7 +6874,7 @@ var formatDateString = window.formatDateString || formatDateTime;
               </div>
               <div>
                 <div class="card-title" style="font-size:16px;font-weight:900;color:#111111;">Storefront Showcase &amp; Founder Media</div>
-                <div style="font-size:12px;color:#64748b;">Manage Homepage Hero Slides, Category Cards, Storefront Brands &amp; Logos, Spotlight, Our Story &amp; Founder cards without code edits</div>
+                <div style="font-size:12px;color:#64748b;">Manage Homepage Hero Slides, Category Cards, Storefront Brands &amp; Logos, Photo Gallery, Spotlight, Our Story &amp; Founder cards without code edits</div>
               </div>
             </div>
             <span class="badge badge-verified" style="font-size:10px;font-weight:800;letter-spacing:0.5px;">LIVE SYNCED</span>
@@ -6844,6 +7061,33 @@ var formatDateString = window.formatDateString || formatDateTime;
                 </div>
                 <div id="cms-hero-slides-list">
                   ${heroSlidesList.map((sl, i) => renderAdminHeroSlideRow(sl, i)).join('')}
+                </div>
+              </details>
+
+              <!-- Photo Gallery (Subcategories & Photos) -->
+              <details open style="border:1.5px solid #e2e8f0;background:#f8fafc;padding:14px 16px;margin-bottom:18px;">
+                <summary style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.5px;color:#111111;">
+                  <span>Photo Gallery (Subcategories &amp; Photos &mdash; <span id="cms-gallery-count">${gallerySectionsList.length} subcategories</span>)</span>
+                  <span style="font-size:11px;font-weight:600;color:#64748b;text-transform:none;">Click to collapse / expand</span>
+                </summary>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 0;">
+                  <div style="font-size:11.5px;color:#64748b;flex:1;min-width:220px;">Add, rename, reorder, or remove Gallery subcategories (shown on <code>gallery.html</code>) and upload photos inside each category. Photo #1 in each subcategory appears as the large featured photo.</div>
+                  <button type="button" id="btn-add-cms-gallery-section" class="btn btn-outline" style="padding:6px 12px;font-size:11.5px;font-weight:700;">+ Add Gallery Subcategory</button>
+                </div>
+                <div style="border:1px solid #cbd5e1;background:#ffffff;padding:12px;margin-bottom:12px;">
+                  <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:10px;">
+                    <div>
+                      <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Gallery Page Heading</label>
+                      <input type="text" id="set-sc-gal-heading" value="${escapeHtml(galleryCfg.heading || 'Life in the fast lane')}" class="form-input" placeholder="e.g. Life in the fast lane" style="font-size:12px;" />
+                    </div>
+                    <div>
+                      <label style="display:block;font-size:10.5px;font-weight:700;color:#475569;margin-bottom:3px;text-transform:uppercase;">Gallery Page Subtitle</label>
+                      <input type="text" id="set-sc-gal-subtitle" value="${escapeHtml(galleryCfg.subtitle !== undefined ? galleryCfg.subtitle : 'Performance swimming gear for every lane, delivered across India.')}" class="form-input" placeholder="Short subtitle shown under gallery heading" style="font-size:12px;" />
+                    </div>
+                  </div>
+                </div>
+                <div id="cms-gallery-sections-list">
+                  ${gallerySectionsList.map((sec, i) => renderAdminGallerySectionCard(sec, i)).join('')}
                 </div>
               </details>
 
@@ -7124,6 +7368,12 @@ var formatDateString = window.formatDateString || formatDateTime;
         focusSelector: '[data-brand-field="name"]',
         rowTitlePrefix: 'Brand'
       });
+      const cmsGalleryListEl = document.getElementById('cms-gallery-sections-list');
+      const galleryManagerCtrl = bindAdminGalleryManager(
+        cmsGalleryListEl,
+        document.getElementById('btn-add-cms-gallery-section'),
+        document.getElementById('cms-gallery-count')
+      );
 
       const showcaseForm = document.getElementById('lane4-settings-showcase-form');
       if (showcaseForm) {
@@ -7183,6 +7433,64 @@ var formatDateString = window.formatDateString || formatDateTime;
               if (titleEl) titleEl.style.borderColor = '';
             }
           }
+          let parsedGallerySections = null;
+          if (cmsGalleryListEl) {
+            const secCards = Array.from(cmsGalleryListEl.querySelectorAll('[data-cms-gallery-sec]'));
+            parsedGallerySections = [];
+            for (let sIdx = 0; sIdx < secCards.length; sIdx++) {
+              const secCard = secCards[sIdx];
+              const nameEl = secCard.querySelector('[data-gal-sec-field="name"]');
+              const secName = nameEl ? nameEl.value.trim() : '';
+              if (!secName) {
+                const outerDetails = cmsGalleryListEl.closest('details');
+                if (outerDetails) outerDetails.open = true;
+                if (nameEl) {
+                  nameEl.style.borderColor = '#dc2626';
+                  nameEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  nameEl.focus();
+                }
+                showToast(`Please enter a Subcategory Name for Subcategory #${sIdx + 1} (or click Remove Subcategory).`, 'error');
+                return;
+              }
+              if (nameEl) nameEl.style.borderColor = '';
+
+              const photoRows = Array.from(secCard.querySelectorAll('[data-gal-photo-row]'));
+              if (!photoRows.length) {
+                showToast(`Each gallery subcategory must contain at least 1 photo ("${secName}").`, 'error');
+                return;
+              }
+              const photos = [];
+              for (let pIdx = 0; pIdx < photoRows.length; pIdx++) {
+                const pRow = photoRows[pIdx];
+                const imgEl = pRow.querySelector('[data-gal-photo-field="imageUrl"]');
+                const altEl = pRow.querySelector('[data-gal-photo-field="alt"]');
+                const imgUrl = imgEl ? imgEl.value.trim() : '';
+                if (!imgUrl) {
+                  const outerDetails = cmsGalleryListEl.closest('details');
+                  if (outerDetails) outerDetails.open = true;
+                  const secDetails = pRow.closest('details');
+                  if (secDetails) secDetails.open = true;
+                  if (imgEl) {
+                    imgEl.style.borderColor = '#dc2626';
+                    imgEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    imgEl.focus();
+                  }
+                  showToast(`Please upload a photo or paste an Image URL for "${secName}" Photo #${pIdx + 1} (or remove the blank photo).`, 'error');
+                  return;
+                }
+                if (imgEl) imgEl.style.borderColor = '';
+                photos.push({ imageUrl: imgUrl, alt: altEl ? altEl.value.trim() : '' });
+              }
+              const secIdAttr = String(secCard.getAttribute('data-gallery-sec-id') || '').trim();
+              const origNameAttr = String(secCard.getAttribute('data-gallery-orig-name') || '').trim();
+              const keepExistingId = secIdAttr && (!origNameAttr || secName === origNameAttr);
+              parsedGallerySections.push({
+                id: keepExistingId ? secIdAttr : (toAdminSlugStr(secName) || secIdAttr || `section-${sIdx + 1}`),
+                name: secName,
+                photos
+              });
+            }
+          }
           const btn = document.getElementById('btn-save-showcase');
           if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
           try {
@@ -7231,6 +7539,12 @@ var formatDateString = window.formatDateString || formatDateTime;
               };
             });
 
+            const nextGallery = (parsedGallerySections && parsedGallerySections.length) ? {
+              heading: (document.getElementById('set-sc-gal-heading')?.value || '').trim() || 'Life in the fast lane',
+              subtitle: (document.getElementById('set-sc-gal-subtitle')?.value || '').trim(),
+              sections: parsedGallerySections
+            } : null;
+
             const showcasePayload = {
               showcase: {
                 spotlight: {
@@ -7270,7 +7584,8 @@ var formatDateString = window.formatDateString || formatDateTime;
                   },
                   ...(nextHeroSlides.length ? { heroSlides: nextHeroSlides } : {}),
                 ...(nextCategoryCards.length ? { categoryCards: nextCategoryCards } : {}),
-                ...(nextBrands.length ? { brands: nextBrands } : {})
+                ...(nextBrands.length ? { brands: nextBrands } : {}),
+                ...(nextGallery ? { gallery: nextGallery } : {})
               }
             };
 
@@ -7301,7 +7616,17 @@ var formatDateString = window.formatDateString || formatDateTime;
               cmsHeroListEl.innerHTML = savedHeroes.map((s, i) => renderAdminHeroSlideRow(s, i)).join('');
               if (heroRepeaterCtrl) heroRepeaterCtrl.refreshRowMeta();
             }
-            showToast(`Saved (${savedBrands.length} brands, ${savedCards.length} cards, ${savedHeroes.length} slides)! Changes are live on the storefront.`);
+            const savedGallery = (savedShowcase.gallery && typeof savedShowcase.gallery === 'object') ? savedShowcase.gallery : nextGallery;
+            if (cmsGalleryListEl && savedGallery && Array.isArray(savedGallery.sections)) {
+              const galHeadEl = document.getElementById('set-sc-gal-heading');
+              const galSubEl = document.getElementById('set-sc-gal-subtitle');
+              if (galHeadEl && savedGallery.heading) galHeadEl.value = savedGallery.heading;
+              if (galSubEl && savedGallery.subtitle !== undefined) galSubEl.value = savedGallery.subtitle;
+              cmsGalleryListEl.innerHTML = savedGallery.sections.map((sec, i) => renderAdminGallerySectionCard(sec, i)).join('');
+              if (galleryManagerCtrl) galleryManagerCtrl.refreshMeta();
+            }
+            const galCount = savedGallery && Array.isArray(savedGallery.sections) ? savedGallery.sections.length : 0;
+            showToast(`Saved (${savedBrands.length} brands, ${savedCards.length} cards, ${savedHeroes.length} slides, ${galCount} gallery subcategories)! Changes are live on the storefront.`);
           } catch (err) {
             showToast(err.message || 'Failed to save showcase media settings', 'error');
           } finally {

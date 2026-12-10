@@ -203,8 +203,9 @@
   }
 
   function waitForActiveHeroImg(heroEl, timeoutMs) {
-    if (!heroEl) return Promise.resolve();
-    const img = heroEl.querySelector('.lane4-hc-slide.is-active img.lane4-hc-bg');
+    const img = heroEl
+      ? heroEl.querySelector('.lane4-hc-slide.is-active img.lane4-hc-bg')
+      : document.querySelector('.galleries.is-dynamic-gallery img.image');
     if (!img || img.complete) return Promise.resolve();
     return new Promise((resolve) => {
       let settled = false;
@@ -221,7 +222,169 @@
     });
   }
 
-  function applyShowcaseData(showcase, heroEl, homeCategoryEl, spotlightEl, storyEl, founderCards) {
+  function applyGalleryShowcase(gallery, galleryCtx) {
+    if (!gallery || typeof gallery !== 'object' || !galleryCtx) return false;
+    const { heroShopEl, containerEl, tabsEl } = galleryCtx;
+    const hsContentEl = heroShopEl ? heroShopEl.querySelector('.hs-content') : null;
+    if (hsContentEl) {
+      hsContentEl.classList.add('is-dynamic-gallery');
+      hsContentEl.style.opacity = '1';
+    }
+    const headingEl = heroShopEl ? heroShopEl.querySelector('.hs-content h1, .hs-content .title-h1') : null;
+    if (gallery.heading) applyText(headingEl, gallery.heading);
+    const subEl = heroShopEl ? heroShopEl.querySelector('.hs-content .hs-inner .paragraph-16px') : null;
+    if (subEl && gallery.subtitle !== undefined) {
+      const subText = String(gallery.subtitle ?? '').trim();
+      subEl.textContent = subText;
+      subEl.style.display = subText ? '' : 'none';
+    }
+
+    if (!tabsEl || !containerEl || !Array.isArray(gallery.sections) || !gallery.sections.length) {
+      return false;
+    }
+
+    if (!tabsEl.dataset.l4GalleryTabsBound) {
+      tabsEl.dataset.l4GalleryTabsBound = '1';
+      tabsEl.addEventListener('click', (ev) => {
+        const link = ev.target.closest('a.galleries-link[href^="#"]');
+        if (!link) return;
+        const targetId = link.getAttribute('href').slice(1);
+        const targetSec = targetId ? document.getElementById(targetId) : null;
+        if (targetSec) {
+          ev.preventDefault();
+          tabsEl.querySelectorAll('a.galleries-link').forEach((a) => a.classList.remove('w--current'));
+          link.classList.add('w--current');
+          targetSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          try {
+            if (window.history && typeof window.history.replaceState === 'function') {
+              window.history.replaceState(null, '', `#${targetId}`);
+            }
+          } catch (_) {}
+        }
+      });
+    }
+
+    tabsEl.classList.add('is-dynamic-gallery');
+    tabsEl.style.opacity = '1';
+
+    const existingSecEls = Array.from(containerEl.querySelectorAll(':scope > .galleries'));
+    const staticByImg = new Map();
+    existingSecEls.forEach((secEl) => {
+      secEl.querySelectorAll('img.image').forEach((img) => {
+        const rawSrc = (img.getAttribute('src') || '').trim();
+        if (!rawSrc) return;
+        const meta = {
+          srcset: img.getAttribute('srcset') || '',
+          sizes: img.getAttribute('sizes') || ''
+        };
+        staticByImg.set(rawSrc, meta);
+        staticByImg.set(window.LANE4.resolveAssetUrl(rawSrc), meta);
+      });
+    });
+
+    const normSrc = (u) => String(window.LANE4.resolveAssetUrl(u || '') || u || '').trim().toLowerCase();
+    const existingTabs = Array.from(tabsEl.querySelectorAll('a.galleries-link'));
+    const tabsMatch = existingTabs.length === gallery.sections.length && gallery.sections.every((sec, idx) => {
+      const a = existingTabs[idx];
+      const hrefId = String((a && a.getAttribute('href')) || '').replace(/^#/, '');
+      const label = (a ? a.textContent : '').replace(/\s+/g, ' ').trim();
+      return hrefId === String(sec.id || '').trim() && label === String(sec.name || '').trim();
+    });
+
+    const secsMatch = existingSecEls.length === gallery.sections.length && gallery.sections.every((sec, idx) => {
+      const el = existingSecEls[idx];
+      if (!el || el.id !== String(sec.id || '').trim()) return false;
+      const leadImg = el.querySelector('.galleries-wrapper img.image');
+      const gridImgs = Array.from(el.querySelectorAll('.galleries-grid img.image'));
+      const curImgs = (leadImg ? [leadImg] : []).concat(gridImgs);
+      const nextPhotos = Array.isArray(sec.photos) ? sec.photos : [];
+      if (curImgs.length !== nextPhotos.length) return false;
+      return nextPhotos.every((p, pIdx) => {
+        const curSrc = (curImgs[pIdx].getAttribute('src') || '').trim();
+        return normSrc(curSrc) === normSrc(p.imageUrl);
+      });
+    });
+
+    const getGalleryClasses = (count) => {
+      const cls = ['galleries', 'is-dynamic-gallery'];
+      if (count <= 1) cls.push('is-gallery-single');
+      else if (count <= 3) {
+        cls.push('is-gallery-compact');
+        if (count === 2) cls.push('is-gallery-two');
+      } else if (count > 5) {
+        cls.push('is-gallery-multi');
+      }
+      return cls;
+    };
+
+    if (tabsMatch && secsMatch) {
+      gallery.sections.forEach((sec, idx) => {
+        const el = existingSecEls[idx];
+        if (!el) return;
+        const photos = Array.isArray(sec.photos) ? sec.photos.filter(p => p && p.imageUrl) : [];
+        el.className = getGalleryClasses(photos.length).join(' ');
+        const leadImg = el.querySelector('.galleries-wrapper img.image');
+        const gridImgs = Array.from(el.querySelectorAll('.galleries-grid img.image'));
+        const curImgs = (leadImg ? [leadImg] : []).concat(gridImgs);
+        curImgs.forEach((img, pIdx) => {
+          img.style.opacity = '1';
+          if (photos[pIdx]) {
+            img.setAttribute('alt', String(photos[pIdx].alt || sec.name || 'Lane4 Gallery').trim());
+          }
+        });
+      });
+      return false;
+    }
+
+    const activeHashId = typeof window !== 'undefined' ? String(window.location.hash || '').replace(/^#/, '') : '';
+    tabsEl.innerHTML = gallery.sections.map((sec, idx) => {
+      const secId = String(sec.id || `section-${idx + 1}`).trim();
+      const isCurrent = activeHashId ? activeHashId === secId : false;
+      return `<a href="#${escShowcaseHtml(secId)}" class="galleries-link w-inline-block${isCurrent ? ' w--current' : ''}"><p>${escShowcaseHtml(sec.name || '')}</p></a>`;
+    }).join('');
+
+    existingSecEls.forEach((el) => el.remove());
+
+    const sectionsHtml = gallery.sections.map((sec, idx) => {
+      const secId = String(sec.id || `section-${idx + 1}`).trim();
+      const photos = Array.isArray(sec.photos) ? sec.photos.filter(p => p && p.imageUrl) : [];
+      if (!photos.length) return '';
+
+      const renderImg = (photo, isLead) => {
+        const rawUrl = String(photo.imageUrl || '').trim();
+        const resolved = window.LANE4.resolveAssetUrl(rawUrl);
+        const preserved = staticByImg.get(rawUrl) || staticByImg.get(resolved);
+        const srcsetAttr = preserved && preserved.srcset
+          ? ` srcset="${escShowcaseHtml(preserved.srcset)}" sizes="${escShowcaseHtml(preserved.sizes)}"`
+          : (isLead
+            ? ' sizes="(max-width: 479px) 92vw, (max-width: 767px) 95vw, (max-width: 991px) 89vw, 43vw"'
+            : ' sizes="(max-width: 479px) 43vw, (max-width: 767px) 45vw, (max-width: 991px) 43vw, 20vw"');
+        const altText = String(photo.alt || sec.name || 'Lane4 Gallery').trim();
+        return `<img class="image" src="${escShowcaseHtml(resolved)}" alt="${escShowcaseHtml(altText)}"${srcsetAttr}>`;
+      };
+
+      const leadHtml = `<div class="galleries-wrapper">${renderImg(photos[0], true)}</div>`;
+      const gridPhotos = photos.slice(1);
+      const gridHtml = gridPhotos.length
+        ? `<div class="galleries-grid">${gridPhotos.map(p => renderImg(p, false)).join('')}</div>`
+        : '';
+
+      const extraClasses = getGalleryClasses(photos.length);
+      const inner = (gridHtml && idx % 2 === 1) ? `${gridHtml}${leadHtml}` : `${leadHtml}${gridHtml}`;
+      return `<div id="${escShowcaseHtml(secId)}" class="${extraClasses.join(' ')}">${inner}</div>`;
+    }).join('');
+
+    if (sectionsHtml && heroShopEl) {
+      heroShopEl.insertAdjacentHTML('afterend', sectionsHtml);
+      if (activeHashId) {
+        const hashSec = document.getElementById(activeHashId);
+        if (hashSec) setTimeout(() => { try { hashSec.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (_) {} }, 60);
+      }
+    }
+    return true;
+  }
+
+  function applyShowcaseData(showcase, heroEl, homeCategoryEl, spotlightEl, storyEl, founderCards, galleryCtx) {
     if (!showcase || typeof showcase !== 'object') return false;
     let heroChanged = false;
 
@@ -508,6 +671,11 @@
       });
     }
 
+    if (galleryCtx && showcase.gallery && typeof showcase.gallery === 'object') {
+      const galChanged = applyGalleryShowcase(showcase.gallery, galleryCtx);
+      if (galChanged) heroChanged = true;
+    }
+
     return heroChanged;
   }
 
@@ -517,7 +685,15 @@
     const founderCards = document.querySelectorAll('.about-team .at-wrapper .at-card');
     const heroEl = document.getElementById('lane4-hero-carousel');
     const homeCategoryEl = document.querySelector('.home-category');
-    if (!spotlightEl && !storyEl && !founderCards.length && !heroEl && !homeCategoryEl) {
+    const galleryHeroShopEl = document.querySelector('.hero-shop');
+    const galleryTabsEl = galleryHeroShopEl ? galleryHeroShopEl.querySelector('.categories') : null;
+    const galleryContainerEl = (galleryHeroShopEl && galleryTabsEl && document.querySelector('.galleries'))
+      ? galleryHeroShopEl.parentElement
+      : null;
+    const galleryCtx = (galleryHeroShopEl && galleryTabsEl && galleryContainerEl)
+      ? { heroShopEl: galleryHeroShopEl, tabsEl: galleryTabsEl, containerEl: galleryContainerEl }
+      : null;
+    if (!spotlightEl && !storyEl && !founderCards.length && !heroEl && !homeCategoryEl && !galleryCtx) {
       revealPendingShowcase();
       return;
     }
@@ -529,7 +705,7 @@
 
     if (headShowcase) {
       window.LANE4.setCachedShowcase(headShowcase);
-      const changed = applyShowcaseData(headShowcase, heroEl, homeCategoryEl, spotlightEl, storyEl, founderCards);
+      const changed = applyShowcaseData(headShowcase, heroEl, homeCategoryEl, spotlightEl, storyEl, founderCards, galleryCtx);
       if (changed) await waitForActiveHeroImg(heroEl, 120);
       revealPendingShowcase();
       return;
@@ -537,7 +713,7 @@
 
     if (typeof window.lane4ApiRequest !== 'function') {
       if (cachedShowcase) {
-        applyShowcaseData(cachedShowcase, heroEl, homeCategoryEl, spotlightEl, storyEl, founderCards);
+        applyShowcaseData(cachedShowcase, heroEl, homeCategoryEl, spotlightEl, storyEl, founderCards, galleryCtx);
       }
       revealPendingShowcase();
       return;
@@ -554,7 +730,7 @@
       if (firstResult !== '__TIMEOUT__') {
         const liveShowcase = firstResult && firstResult.data && firstResult.data.store && firstResult.data.store.showcase;
         if (liveShowcase) {
-          const changed = applyShowcaseData(liveShowcase, heroEl, homeCategoryEl, spotlightEl, storyEl, founderCards);
+          const changed = applyShowcaseData(liveShowcase, heroEl, homeCategoryEl, spotlightEl, storyEl, founderCards, galleryCtx);
           appliedInitial = true;
           if (changed) await waitForActiveHeroImg(heroEl, 120);
         }
@@ -563,7 +739,7 @@
       }
 
       if (cachedShowcase) {
-        const changed = applyShowcaseData(cachedShowcase, heroEl, homeCategoryEl, spotlightEl, storyEl, founderCards);
+        const changed = applyShowcaseData(cachedShowcase, heroEl, homeCategoryEl, spotlightEl, storyEl, founderCards, galleryCtx);
         appliedInitial = true;
         if (changed) await waitForActiveHeroImg(heroEl, 90);
       }
@@ -572,11 +748,11 @@
       const lateRes = await livePromise;
       const lateShowcase = lateRes && lateRes.data && lateRes.data.store && lateRes.data.store.showcase;
       if (lateShowcase && (!appliedInitial || JSON.stringify(lateShowcase) !== JSON.stringify(cachedShowcase))) {
-        applyShowcaseData(lateShowcase, heroEl, homeCategoryEl, spotlightEl, storyEl, founderCards);
+        applyShowcaseData(lateShowcase, heroEl, homeCategoryEl, spotlightEl, storyEl, founderCards, galleryCtx);
       }
     } catch (_) {
       if (!appliedInitial && cachedShowcase) {
-        applyShowcaseData(cachedShowcase, heroEl, homeCategoryEl, spotlightEl, storyEl, founderCards);
+        applyShowcaseData(cachedShowcase, heroEl, homeCategoryEl, spotlightEl, storyEl, founderCards, galleryCtx);
       }
       revealPendingShowcase();
     }

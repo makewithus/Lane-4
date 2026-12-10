@@ -142,6 +142,56 @@ const DEFAULT_SHOWCASE = {
       alignRight: false
     }
   ],
+  gallery: {
+    heading: 'Life in the fast lane',
+    subtitle: 'Performance swimming gear for every lane, delivered across India.',
+    sections: [
+      {
+        id: 'shootings',
+        name: 'Pool Sessions',
+        photos: [
+          { imageUrl: '6424266ea05809dff501d86e/lane4-hawN8XnaJuY-640x960.jpg', alt: 'Swimmer in pool session' },
+          { imageUrl: '6424266ea05809dff501d86e/lane4-jKKq7XOL2Ds-640x407.jpg', alt: 'Pool lanes training view' },
+          { imageUrl: '6424266ea05809dff501d86e/lane4-LkaGRQiic78-640x427.jpg', alt: 'Freestyle lap session' },
+          { imageUrl: '6424266ea05809dff501d86e/lane4-QYXc9__YJCs-640x960.jpg', alt: 'Underwater lap capture' },
+          { imageUrl: '6424266ea05809dff501d86e/lane4-JjUyjE-oEbM-640x968.jpg', alt: 'Poolside gear session' }
+        ]
+      },
+      {
+        id: 'fashion',
+        name: 'Swim Meets 2026',
+        photos: [
+          { imageUrl: '6424266ea05809dff501d86e/lane4-UkcU4tiLzts-640x966.jpg', alt: 'Competitive swimmer dive start' },
+          { imageUrl: '6424266ea05809dff501d86e/lane4-S_laDe2hxeM-640x960.jpg', alt: 'Swim meet race preparation' },
+          { imageUrl: '6424266ea05809dff501d86e/lane4-roCWDRmiQJ4-640x427.jpg', alt: 'Racing lane sprint finish' },
+          { imageUrl: '6424266ea05809dff501d86e/lane4-9rwxZcJPdpI-640x427.jpg', alt: 'Starting blocks competition' },
+          { imageUrl: '6424266ea05809dff501d86e/lane4-1qCSGzVEKKQ-640x427.jpg', alt: 'Competition pool deck' }
+        ]
+      },
+      {
+        id: 'editorials',
+        name: 'Training',
+        photos: [
+          { imageUrl: '6424266ea05809dff501d86e/lane4-n2v3lTWy74Y-640x960.jpg', alt: 'Daily swim training workout' },
+          { imageUrl: '6424266ea05809dff501d86e/lane4-nhbWwR_0oYY-640x896.jpg', alt: 'Endurance stroke drill' },
+          { imageUrl: '6424266ea05809dff501d86e/lane4-eQfMpQ3WcVY-640x900.jpg', alt: 'Goggles and cap kit focus' },
+          { imageUrl: '6424266ea05809dff501d86e/lane4-TVOAbbLL050-640x960.jpg', alt: 'Morning training set' },
+          { imageUrl: '6424266ea05809dff501d86e/lane4-gRof2_Ftu7A-640x800.jpg', alt: 'Coach timed pool lap' }
+        ]
+      },
+      {
+        id: 'behind-the-scene',
+        name: 'Behind The Scenes',
+        photos: [
+          { imageUrl: '6424266ea05809dff501d86e/lane4-F20aPGvyhrQ-640x360.jpg', alt: 'Lane4 crew behind the scenes' },
+          { imageUrl: '6424266ea05809dff501d86e/lane4-8PeOZQEb8a0-640x427.jpg', alt: 'Gear testing on deck' },
+          { imageUrl: '6424266ea05809dff501d86e/lane4-uQp588ZWISk-640x427.jpg', alt: 'Production shoot preparation' },
+          { imageUrl: '6424266ea05809dff501d86e/lane4-HuXaTzMDNWc-640x427.jpg', alt: 'Swimwear detail inspection' },
+          { imageUrl: '6424266ea05809dff501d86e/lane4-TXE59cnJyJU-640x960.jpg', alt: 'Athlete portrait session' }
+        ]
+      }
+    ]
+  },
   categoryCards: [
     {
       title: 'Swimwear Collection',
@@ -283,6 +333,59 @@ function normalizeBrandsList(list, fallback) {
   return cleaned.length ? cleaned : fallback;
 }
 
+function normalizeGalleryConfig(incoming, fallback) {
+  const base = (fallback && typeof fallback === 'object') ? fallback : DEFAULT_SHOWCASE.gallery;
+  const inc = (incoming && typeof incoming === 'object') ? incoming : {};
+
+  const heading = inc.heading === undefined
+    ? base.heading
+    : (String(inc.heading ?? '').trim() || base.heading);
+  const subtitle = inc.subtitle === undefined
+    ? base.subtitle
+    : String(inc.subtitle ?? '').trim();
+
+  if (!Array.isArray(inc.sections)) {
+    return {
+      heading,
+      subtitle,
+      sections: Array.isArray(base.sections) ? base.sections : DEFAULT_SHOWCASE.gallery.sections
+    };
+  }
+
+  const seenIds = new Set();
+  const sections = [];
+  inc.sections.forEach((sec, sIdx) => {
+    if (!sec || typeof sec !== 'object') return;
+    const name = String(sec.name ?? '').trim();
+    if (!name) return;
+    let id = toSlugSafe(sec.id || name) || `section-${sIdx + 1}`;
+    if (seenIds.has(id)) {
+      let n = 2;
+      while (seenIds.has(`${id}-${n}`)) n++;
+      id = `${id}-${n}`;
+    }
+    seenIds.add(id);
+
+    const rawPhotos = Array.isArray(sec.photos) ? sec.photos : [];
+    const photos = rawPhotos
+      .filter(p => p && typeof p === 'object')
+      .map(p => ({
+        imageUrl: sanitizeSafeUrl(p.imageUrl, ''),
+        alt: String(p.alt ?? '').trim()
+      }))
+      .filter(p => Boolean(p.imageUrl));
+
+    if (!photos.length) return;
+    sections.push({ id, name, photos });
+  });
+
+  return {
+    heading,
+    subtitle,
+    sections: sections.length ? sections : (Array.isArray(base.sections) ? base.sections : DEFAULT_SHOWCASE.gallery.sections)
+  };
+}
+
 function mergeShowcase(existingShowcase, incomingShowcase) {
   const cur = (existingShowcase && typeof existingShowcase === 'object') ? existingShowcase : {};
   const inc = (incomingShowcase && typeof incomingShowcase === 'object') ? incomingShowcase : {};
@@ -322,6 +425,9 @@ function mergeShowcase(existingShowcase, incomingShowcase) {
   const baseBrands = normalizeBrandsList(cur.brands, DEFAULT_SHOWCASE.brands) || DEFAULT_SHOWCASE.brands;
   const brands = normalizeBrandsList(inc.brands, baseBrands) || baseBrands;
 
+  const baseGallery = normalizeGalleryConfig(cur.gallery, DEFAULT_SHOWCASE.gallery);
+  const gallery = normalizeGalleryConfig(inc.gallery, baseGallery);
+
   const heroBar = mergeObj(DEFAULT_SHOWCASE.heroBar, cur.heroBar, inc.heroBar, ['ctaHref'], []);
   heroBar.ctaHref = heroBar.ctaText ? sanitizeSafeUrl(heroBar.ctaHref, 'shop.html') : '';
 
@@ -332,7 +438,8 @@ function mergeShowcase(existingShowcase, incomingShowcase) {
     heroBar,
     heroSlides,
     categoryCards,
-    brands
+    brands,
+    gallery
   };
 }
 
